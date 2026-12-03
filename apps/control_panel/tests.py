@@ -1,4 +1,7 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.common.models.category import Category
@@ -12,9 +15,10 @@ from apps.enquiries.tests.helpers import (
     make_enquiry,
     make_training,
 )
-from apps.institutes.constants import InstituteStatus
-from apps.institutes.models import Institute
-from apps.institutes.tests.helpers import make_institute
+from apps.institutes import services as institute_services
+from apps.institutes.constants import DocumentStatus, InstituteStatus
+from apps.institutes.models import Institute, InstituteDocument
+from apps.institutes.tests.helpers import TempMediaMixin, make_institute, pdf
 from apps.training.constants import TrainingStatus
 from apps.training.models import Training
 from apps.users.constants import Role
@@ -283,3 +287,241 @@ class AdminDashboardSummaryTests(APITestCase):
         for _ in range(5):
             make_enquiry(self.trainings[3])
         self.assertEqual(count_queries(lambda: self.client.get(self.URL)), 3)
+
+
+class AdminReviewQueueTests(TempMediaMixin, APITestCase):
+    """`admin/dashboard/review-queue/`: what waits for an admin, newest first."""
+
+    URL = ROOT + "dashboard/review-queue/"
+
+    def setUp(self):
+        super().setUp()
+        self.root = User.objects.create_superuser("root@example.com", PASSWORD)
+        self.client.force_authenticate(self.root)
+        self.live, _, _ = approved_institute()  # owns the trainings
+        self.category = make_category()
+        self.counter = 0
+
+    # helpers
+    def institute(self, name, status=InstituteStatus.PENDING):
+        self.counter += 1
+        return make_institute(name, status, f"owner{self.counter}@example.com")
+
+    def document(self, institute, status):
+        self.counter += 1
+        return InstituteDocument.objects.create(
+            institute=institute,
+            name=f"Document {self.counter}",
+            status=status,
+            file=pdf(f"d{self.counter}.pdf"),
+        )
+
+    def submitted(self, title, **fields):
+        training = make_training(
+            self.live, category=self.category, status=TrainingStatus.SUBMITTED, title=title
+        )
+        if fields:
+            Training.objects.filter(pk=training.pk).update(**fields)
+        return training
+
+    def data(self, **params):
+        res = self.client.get(self.URL, params)
+        self.assertEqual(res.status_code, 200, res.data)
+        return res.data
+
+    def titles(self, **params):
+        return [row["title"] for row in self.data(**params)["results"]]
+
+    # what is in it
+    def test_an_empty_platform(self):
+        self.assertEqual(
+            self.data(),
+            {"total": 0, "counts": {"institutes": 0, "documents": 0, "trainings": 0}, "results": []},
+        )
+
+    def test_a_new_institute_shows_the_documents_waiting_for_review(self):
+        institute, _ = self.institute("Glow Academy")
+        self.document(institute, DocumentStatus.PENDING)
+        self.document(institute, DocumentStatus.PENDING)
+        self.document(institute, DocumentStatus.VERIFIED)  # not waiting
+        (row,) = self.data()["results"]
+        self.assertEqual(
+            {key: row[key] for key in ("type", "reason", "slug", "title", "documents_count", "institute_name")},
+            {
+                "type": "INSTITUTE",
+                "reason": "NEW",
+                "slug": institute.slug,
+                "title": "Glow Academy",
+                "documents_count": 2,
+                "institute_name": None,
+            },
+        )
+
+    def test_an_institute_that_answered_an_info_request_is_resubmitted(self):
+        institute, owner = self.institute("Koshi Institute", InstituteStatus.INFO_REQUESTED)
+        self.document(institute, DocumentStatus.RE_UPLOADED)
+        self.assertEqual(self.data()["total"], 0)  # waiting for the owner, not for an admin
+        institute_services.resubmit(institute, by=owner)
+        (row,) = self.data()["results"]
+        self.assertEqual((row["reason"], row["documents_count"]), ("RESUBMITTED", 1))
+
+    def test_a_resubmitted_institute_waits_since_its_resubmission(self):
+        institute, owner = self.institute("Koshi Institute", InstituteStatus.INFO_REQUESTED)
+        Institute.objects.filter(pk=institute.pk).update(created_at=timezone.now() - timedelta(days=30))
+        newer, _ = self.institute("Newer Institute")
+        Institute.objects.filter(pk=newer.pk).update(created_at=timezone.now() - timedelta(days=2))
+        institute_services.resubmit(institute, by=owner)  # registered long ago, resubmitted just now
+        self.assertEqual(self.titles(), ["Koshi Institute", "Newer Institute"])
+
+    def test_rejected_and_info_requested_institutes_are_not_waiting_for_an_admin(self):
+        for status in (InstituteStatus.REJECTED, InstituteStatus.INFO_REQUESTED, InstituteStatus.SUSPENDED):
+            institute, _ = self.institute(f"{status} Institute", status)
+            self.document(institute, DocumentStatus.RE_UPLOADED)
+        self.assertEqual(self.data()["results"], [])
+
+    def test_a_rejected_document_uploaded_again_by_an_approved_institute(self):
+        institute, _ = self.institute("Approved Institute", InstituteStatus.APPROVED)
+        self.document(institute, DocumentStatus.RE_UPLOADED)
+        self.document(institute, DocumentStatus.RE_UPLOADED)
+        (row,) = self.data()["results"]
+        self.assertEqual(
+            (row["type"], row["reason"], row["slug"], row["documents_count"]),
+            ("INSTITUTE", "DOCUMENTS_REUPLOADED", institute.slug, 2),
+        )
+        self.assertEqual(self.data()["counts"]["documents"], 1)  # institutes, not documents
+
+    def test_documents_that_were_never_rejected_do_not_count(self):
+        # approving an institute does not verify its documents, so these are everywhere and are not requests
+        institute, _ = self.institute("Approved Institute", InstituteStatus.APPROVED)
+        self.document(institute, DocumentStatus.PENDING)
+        self.document(institute, DocumentStatus.VERIFIED)
+        self.document(institute, DocumentStatus.REJECTED)
+        self.assertEqual(self.data()["total"], 0)
+
+    def test_only_a_submitted_training_is_waiting(self):
+        self.submitted("Waiting training")
+        for status in (
+            TrainingStatus.DRAFT,
+            TrainingStatus.CHANGES_REQUESTED,
+            TrainingStatus.REJECTED,
+            TrainingStatus.APPROVED,
+            TrainingStatus.UNPUBLISHED,
+        ):
+            make_training(self.live, category=self.category, status=status, title=f"{status} training")
+        (row,) = self.data()["results"]
+        self.assertEqual(
+            {key: row[key] for key in ("type", "title", "institute_name", "documents_count")},
+            {"type": "TRAINING", "title": "Waiting training", "institute_name": "Alpha Institute", "documents_count": None},
+        )
+
+    def test_why_a_training_is_waiting(self):
+        self.submitted("First submit")
+        self.submitted("After changes", review_feedback="Add a syllabus")
+        self.submitted("Live one, edited", published_at=timezone.now())
+        self.submitted("Both", review_feedback="Fix the fee", published_at=timezone.now())
+        reasons = {row["title"]: row["reason"] for row in self.data(limit=20)["results"]}
+        self.assertEqual(
+            reasons,
+            {
+                "First submit": "NEW",
+                "After changes": "RESUBMITTED",
+                "Live one, edited": "EDITED",
+                "Both": "RESUBMITTED",
+            },
+        )
+
+    # order, limit, counts
+    def test_newest_first_across_the_kinds(self):
+        now = timezone.now()
+        oldest, _ = self.institute("Oldest institute")
+        Institute.objects.filter(pk=oldest.pk).update(created_at=now - timedelta(days=3))
+        young, _ = self.institute("Younger institute")
+        Institute.objects.filter(pk=young.pk).update(created_at=now - timedelta(hours=1))
+        reuploaded, _ = self.institute("Re-uploaded institute", InstituteStatus.APPROVED)
+        document = self.document(reuploaded, DocumentStatus.RE_UPLOADED)
+        InstituteDocument.objects.filter(pk=document.pk).update(modified_at=now - timedelta(days=1))
+        self.submitted("Training", modified_at=now)
+        self.assertEqual(
+            self.titles(), ["Training", "Younger institute", "Re-uploaded institute", "Oldest institute"]
+        )
+
+    def test_the_limit_cuts_the_list_not_the_counts(self):
+        for number in range(4):
+            self.institute(f"Institute {number}")
+            self.submitted(f"Training {number}")
+        data = self.data(limit=3)
+        self.assertEqual(len(data["results"]), 3)
+        self.assertEqual((data["counts"]["institutes"], data["counts"]["trainings"], data["total"]), (4, 4, 8))
+        self.assertEqual(len(self.data()["results"]), 5)  # the default
+        self.assertEqual(len(self.data(limit=20)["results"]), 8)
+
+    def test_the_overall_top_is_correct_when_one_kind_has_many(self):
+        now = timezone.now()
+        for number in range(6):
+            institute, _ = self.institute(f"Old institute {number}")
+            Institute.objects.filter(pk=institute.pk).update(created_at=now - timedelta(days=10 + number))
+        self.submitted("The only training", modified_at=now - timedelta(days=1))
+        self.assertEqual(self.titles(limit=2), ["The only training", "Old institute 0"])
+
+    def test_the_counts_are_the_dashboards_cards(self):
+        self.institute("Pending one")
+        self.institute("Pending two")
+        self.institute("Waiting for the owner", InstituteStatus.INFO_REQUESTED)
+        self.submitted("Submitted one")
+        make_training(self.live, category=self.category, status=TrainingStatus.APPROVED, title="Live")
+        cards = self.client.get(ROOT + "dashboard/summary/").data
+        counts = self.data()["counts"]
+        self.assertEqual(counts["institutes"], cards["institutes"]["pending"])
+        self.assertEqual(counts["trainings"], cards["trainings"]["pending_review"])
+        self.assertEqual((counts["institutes"], counts["trainings"]), (2, 1))
+
+    # access
+    def test_a_kind_per_permission(self):
+        self.institute("Pending institute")
+        reuploaded, _ = self.institute("Approved institute", InstituteStatus.APPROVED)
+        self.document(reuploaded, DocumentStatus.RE_UPLOADED)
+        self.submitted("Submitted training")
+        cases = (
+            (("manage_institutes",), {"institutes", "documents"}, {"INSTITUTE"}),
+            (("manage_trainings",), {"trainings"}, {"TRAINING"}),
+            (("manage_institutes", "manage_trainings"), {"institutes", "documents", "trainings"}, {"INSTITUTE", "TRAINING"}),
+        )
+        for permissions, kinds, types in cases:
+            with self.subTest(permissions=permissions):
+                admin = make_admin("admin@example.com", permissions=permissions)
+                self.client.force_authenticate(admin)
+                data = self.data(limit=20)
+                self.assertEqual(set(data["counts"]), kinds)
+                self.assertEqual({row["type"] for row in data["results"]}, types)
+                self.assertEqual(data["total"], sum(data["counts"].values()))
+                admin.delete()
+
+    def test_who_may_read_it(self):
+        other = make_admin("enquiries@example.com", permissions=("manage_enquiries",))
+        for user, expected in ((None, 401), (other, 403), (self.root, 200)):
+            with self.subTest(user=getattr(user, "email", "anonymous")):
+                self.client.force_authenticate(user)
+                self.assertEqual(self.client.get(self.URL).status_code, expected)
+
+    def test_a_bad_limit_is_a_400(self):
+        for limit in ("0", "21", "many", "-1"):
+            with self.subTest(limit=limit):
+                res = self.client.get(self.URL, {"limit": limit})
+                self.assertEqual(res.status_code, 400)
+                self.assertIn("limit", res.data)
+
+    def test_nothing_can_be_written(self):
+        for method in (self.client.post, self.client.put, self.client.patch, self.client.delete):
+            with self.subTest(method=method.__name__):
+                self.assertEqual(method(self.URL).status_code, 405)
+
+    def test_the_queries_do_not_grow_with_the_rows(self):
+        self.institute("First pending")
+        one = count_queries(lambda: self.client.get(self.URL))
+        for number in range(6):
+            institute, _ = self.institute(f"Pending {number}")
+            self.document(institute, DocumentStatus.PENDING)
+            approved, _ = self.institute(f"Approved {number}", InstituteStatus.APPROVED)
+            self.document(approved, DocumentStatus.RE_UPLOADED)
+            self.submitted(f"Training {number}")
+        self.assertEqual(count_queries(lambda: self.client.get(self.URL)), one)

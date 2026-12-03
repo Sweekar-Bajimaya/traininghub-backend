@@ -49,12 +49,14 @@ from apps.control_panel.api.v1.serializers import (
     AdminInstituteListSerializer,
     AdminInstituteSerializer,
     AdminReportSummarySerializer,
+    AdminReviewQueueSerializer,
     AdminSerializer,
     AdminTrainingFeaturedSerializer,
     AdminTrainingListSerializer,
     AdminTrainingSerializer,
     DocumentReviewSerializer,
     ReasonSerializer,
+    ReviewQueueQuerySerializer,
 )
 from apps.enquiries import services as enquiry_services
 from apps.enquiries.models import Enquiry
@@ -142,6 +144,22 @@ class AdminDashboardSummaryView(RetrieveAPIView):
         return summary
 
 
+class AdminReviewQueueView(RetrieveAPIView):
+    """The dashboard's "Needs your review" list: institutes waiting for approval (new or resubmitted),
+    approved institutes whose owner uploaded a rejected document again, and submitted trainings,
+    newest first. `?limit=` (default 5, at most 20) cuts the list, not `counts`. A kind is left
+    out when the caller lacks its permission; an admin with neither gets 403. Not cached."""
+
+    serializer_class = AdminReviewQueueSerializer
+    permission_classes = [HasAnyPlatformPermission]
+    required_permissions = ("users.manage_institutes", "users.manage_trainings")
+
+    def get_object(self):
+        query = ReviewQueueQuerySerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
+        return selectors.review_queue(self.request.user, **query.validated_data)
+
+
 # admins
 class AdminViewSet(CreateListRetrieveUpdateViewSet):
     """Super Admin only. No DELETE: suspend through user/users/{id}/status/."""
@@ -203,18 +221,6 @@ def _trainings_count():
     """All trainings of the institute, any status. A correlated subquery: no join fan-out."""
     counted = (
         Training.objects.filter(institute=OuterRef("pk"))
-        .order_by()
-        .annotate(n=Func(F("pk"), function="COUNT", output_field=IntegerField()))
-    )
-    return Coalesce(Subquery(counted.values("n"), output_field=IntegerField()), 0)
-
-
-def _pending_documents_count():
-    """Documents of the institute waiting for an admin (new, or rejected and uploaded again)."""
-    counted = (
-        InstituteDocument.objects.filter(
-            institute=OuterRef("pk"), status__in=DocumentStatus.AWAITING_REVIEW
-        )
         .order_by()
         .annotate(n=Func(F("pk"), function="COUNT", output_field=IntegerField()))
     )
@@ -292,7 +298,7 @@ class AdminInstituteViewSet(ReadOnlyViewSet):
                 )
                 .annotate(
                     trainings_count=_trainings_count(),
-                    pending_documents_count=_pending_documents_count(),
+                    pending_documents_count=selectors.pending_documents_count(),
                 )
             )
         return (

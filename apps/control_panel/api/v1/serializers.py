@@ -10,6 +10,10 @@ from apps.common.serializers import (
     DynamicFieldsModelSerializer,
     DynamicFieldsSerializer,
 )
+from apps.control_panel.api.v1.selectors import (
+    REVIEW_QUEUE_DEFAULT_LIMIT,
+    REVIEW_QUEUE_MAX_LIMIT,
+)
 from apps.enquiries.models import Enquiry
 from apps.faq.api.v1.serializers import FAQSerializer
 from apps.institutes.api.v1.serializers import (
@@ -427,6 +431,38 @@ class AdminDashboardSummarySerializer(serializers.Serializer):
     institutes = DashboardInstituteCountsSerializer(required=False)
     trainings = DashboardTrainingCountsSerializer(required=False)
     enquiries = DashboardEnquiryCountsSerializer(required=False)
+
+
+class ReviewQueueQuerySerializer(serializers.Serializer):
+    limit = serializers.IntegerField(
+        min_value=1,
+        max_value=REVIEW_QUEUE_MAX_LIMIT,
+        default=REVIEW_QUEUE_DEFAULT_LIMIT,
+    )
+
+
+class ReviewQueueItemSerializer(serializers.Serializer):
+    type = serializers.CharField()  # INSTITUTE or TRAINING: where "Review" goes
+    reason = serializers.CharField()
+    slug = serializers.CharField()
+    title = serializers.CharField()
+    institute_name = serializers.CharField(allow_null=True)  # trainings only
+    documents_count = serializers.IntegerField(allow_null=True)  # institutes only
+    since = serializers.DateTimeField()
+
+
+class ReviewQueueCountsSerializer(serializers.Serializer):
+    """A kind is left out (not null) when the caller lacks its permission."""
+
+    institutes = serializers.IntegerField(required=False)
+    documents = serializers.IntegerField(required=False)
+    trainings = serializers.IntegerField(required=False)
+
+
+class AdminReviewQueueSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    counts = ReviewQueueCountsSerializer()
+    results = ReviewQueueItemSerializer(many=True)
 
 
 # reports

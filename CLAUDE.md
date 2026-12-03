@@ -82,6 +82,12 @@ or an open question gets answered. Rules:
   counts once a day per training (`TrainingViewDaily`, a count only); they fill the portal's `page_views`, per-training `views`
   and `enquiry_rate`. Not built: enquiries by location, the Users/Visitors section, "interested users", "Avg per live training"
   (static in the frontend), "Active visitors".
+- Admin review queue (`admin/dashboard/review-queue/`, decided and built 2026-12-03): the dashboard's "Needs your review" list, one flat
+  list, newest first (`?limit=`, default 5, at most 20), with `counts` per kind that the limit does not cut. It holds the institutes in
+  `PENDING` (new, or resubmitted after an info request or a rejection), the approved institutes whose owner uploaded a rejected document
+  again (`RE_UPLOADED`), and the `SUBMITTED` trainings (new, resubmitted after changes were requested, or a live training that was
+  edited). An `INFO_REQUESTED` institute is not in it: it waits for the owner. Institute items need `users.manage_institutes` and
+  trainings `users.manage_trainings`. The admin notifications stay the event feed ("Recent activity"); they are not the queue.
 - Learner **Applications** (approve/reject/capacity) are phase 2 - keep the schema open to them.
 - Providers are verified **Institutes** only; an Institute has several staff users (owner + staff; the owner
   can invite more) and **several locations** (its offices; a training's venue is separate, see below).
@@ -255,13 +261,15 @@ apps/
                           `POST analytics/views/`). The admin API is in `control_panel` (`admin/reports/`). Reads `enquiries` and
                           `training` (and `institutes.permissions`); only `control_panel` and `apps/api/v1/urls.py` import it
   control_panel/          the one home of the admin API, served under `admin/`. No models. `api/v1/` is flat for now: one
-                          `serializers.py`, `views.py`, `urls.py`, `filters.py` and `selectors.py` (read-only queries that join several apps, today the institute activity timeline; split them per resource if they
+                          `serializers.py`, `views.py`, `urls.py`, `filters.py` and `selectors.py` (read-only queries that join several apps, today the institute activity timeline and the review queue, plus `pending_documents_count`, a subquery the institutes list and the queue share; split them per resource if they
                           grow). Groups: `users/admins/` (`users.manage_admins`; Super Admin only, no DELETE),
                           `categories/` (`users.manage_categories`, no DELETE), `institutes/` (review actions, document
                           review and download, `{slug}/activity/`: the review timeline; `users.manage_institutes`), `trainings/` (approve, request-changes,
                           reject, and `PATCH {slug}/` to feature or un-feature; `users.manage_trainings`), `enquiries/` (list and `summary/` only, read-only, `?period=` keeps the enquiries created in a report period; `users.manage_enquiries`);
                           `GET admin/` lists the five. Also `reports/` (`summary/`, `trend/`, `breakdown/`, `institutes/`, `periods/`; read-only,
-                          from `analytics.selectors`; `users.manage_enquiries`) and `dashboard/summary/`, plain `path`s so not in that list: the
+                          from `analytics.selectors`; `users.manage_enquiries`), `dashboard/review-queue/` (the dashboard's "Needs your review" list,
+                          from `selectors.review_queue`; institute items need `users.manage_institutes`, trainings `users.manage_trainings`) and
+                          `dashboard/summary/`, plain `path`s so not in that list: the
                           console's cards for institutes, trainings and enquiries in one call, a section per permission
                           (`HasAnyPlatformPermission`; a section the caller may not see is left out), from each app's
                           `services.admin_counts`. List and detail rows carry annotated counts, each a correlated `COUNT` subquery on
@@ -308,7 +316,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 | dev server | `python manage.py runserver` |
 | list URLs and their views | `DEBUG=true python manage.py show_urls` (django-extensions: `DEBUG` must be in the process environment, because `settings/__init__.py` imports `base` before `env.py` can set it; filter with `grep institute/trainings`) |
 | task worker | `python manage.py qcluster` (needs Redis); without it, staff invitation emails, one-time-code emails, notification emails and search-vector refreshes (institute rename, category rename or move) stay queued; it does not reload code, so restart it after changing a task or a service it calls |
-| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts, the page-view beacon); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
+| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`, `admin/dashboard/review-queue/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts, the page-view beacon); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
 | lint / typecheck | unverified - pylint is in dev.txt but there is no config |
 | query the knowledge graph | `graphify query "<symbol or phrase>"`, `graphify explain "<name>"`, `graphify path "<A>" "<B>" --undirected`. `query` matches keywords ("which tests cover X" also hits anything named `cover`), so name the symbol; `path` is directed by default and finds nothing for most pairs without `--undirected` |
 | refresh the knowledge graph | `graphify update .` after code changes (code only, no LLM, no API key). After a docs change run `/graphify --update` in Claude Code. For a full rebuild first delete `graph.json`, `graph.html`, `GRAPH_REPORT.md` and `manifest.json` in `graphify-out/` (keep `cache/`, so unchanged docs are not read again), then run `/graphify .`; otherwise the shrink guard refuses to write a smaller graph. graphify is installed on the machine (`uv tool`), it is not in `requirements/` |
@@ -532,6 +540,16 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   (`apps/analytics/tests/helpers.make_enquiry_days_ago`); `make_views` writes a view row directly. The query-count tests warm the
   user's permission cache first, because it loads once per user object. The beacon tests clear `analytics_view_*` with
   `cache.delete_pattern` (never `cache.clear()`) and call `reset_throttles()`.
+- **The review queue counts what the cards count, plus one kind.** `counts.institutes` is `PENDING` only (`INFO_REQUESTED` waits for the
+  owner) and `counts.trainings` is `SUBMITTED` only, both straight from `admin_counts`, so the list and the dashboard cards always agree.
+  `counts.documents` is the number of `APPROVED` institutes with a `RE_UPLOADED` document: a re-upload does not change the institute's
+  status, so the cards never showed it. Never count plain `PENDING` documents there: approving an institute does not verify its
+  documents, so every approved institute has some (13 on the dev database) and they were never requests.
+- **A training's `reason` and `since` in the review queue are inferred**, because trainings keep no status log. `RESUBMITTED` when
+  `review_feedback` is still set (only an approval clears it), `EDITED` when `published_at` is set, else `NEW`; `since` is `modified_at`,
+  which is the submit time because a `SUBMITTED` training cannot be edited and the search refreshes use `update()`. An institute's
+  `since` is its latest status-log row into `PENDING` (`RESUBMITTED`), else its registration date: a registration writes no log row.
+  An exact training submit time needs the planned training status log, or a `submitted_at` column.
 - `validate_attachment` reads `settings.ATTACHMENT_MAX_UPLOAD_SIZE`, which is not defined yet; image
   uploads raise `AttributeError` until it is added to `base.py`.
 

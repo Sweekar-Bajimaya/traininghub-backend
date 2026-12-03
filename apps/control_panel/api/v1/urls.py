@@ -19,6 +19,11 @@ urlpatterns = [
         name="admin-dashboard-summary",
     ),
     path(
+        "dashboard/review-queue/",
+        views.AdminReviewQueueView.as_view(),
+        name="admin-dashboard-review-queue",
+    ),
+    path(
         "institutes/<slug:institute_slug>/documents/<int:pk>/",
         views.AdminDocumentView.as_view(),
         name="admin-document",
