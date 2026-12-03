@@ -16,6 +16,9 @@ an account. The frontend is a separate Next.js project.
   trainings (`training`) were built from: the
   sixteen decisions, a comparison with the UI, milestones C0 to C6, snippets; mirrored in Notion. A record of the plan,
   like the one above: where they differ, the code wins.
+- `docs/analytics-checklist.md` - the work list for `analytics`: the reports and the enquiry trend's date filter (Phase 1,
+  built) and page views (Phase 2, not built); the decisions of 2026-12-02, the API contract for the frontend, milestones R0 to
+  R5 and V1 to V4, snippets; mirrored in Notion. A record of the plan, like the ones above: where they differ, the code wins.
 - `design/*.html` - three UI prototypes (Training Hub, Institute Portal, Admin Console). Each is a
   bundled single file: the screens live in a base64/gzip `__bundler/template` + `__bundler/manifest`
   script, so grepping the HTML for UI text finds nothing - decode it first.
@@ -68,6 +71,15 @@ or an open question gets answered. Rules:
   never holds the password, the Super Admin hands it over separately). A row is
   plain text (`title`, `body`) plus a JSON `payload`, one per recipient; the frontend polls `GET notifications/unread-count/`
   about once a minute (no websockets). A daily purge deletes read rows after 90 days and any row after 180.
+- Reports (`apps/analytics`, decided and built 2026-12-02): the Admin Console's Reports & Analytics screen and the Dashboard's
+  enquiry trend, and the Institute Portal's Analytics screen and dashboard trend. The backend does the maths: a rate is a
+  percentage with one decimal and `null` when the denominator is 0, a series is zero-filled, dates are plain Nepal dates. Only
+  the enquiry **trend** takes `?period=` (`last-7-days`, `last-month`, `this-month`, `last-90-days`; default `last-month`) and
+  `?interval=day|week` (default `day`, `week` for 90 days); the cards, the breakdowns and the tables are all-time. "This week" is
+  the rolling last 7 days against the 7 before. The conversion rate is a snapshot (enquiries currently `CONVERTED`: there is no
+  status history). Admin reports need `users.manage_enquiries`; the portal's are for institute members and see only their own
+  institute. Not built: enquiries by location, the Users/Visitors section, "interested users", "Avg per live training" (static in
+  the frontend), page views (planned).
 - Learner **Applications** (approve/reject/capacity) are phase 2 - keep the schema open to them.
 - Providers are verified **Institutes** only; an Institute has several staff users (owner + staff; the owner
   can invite more) and **several locations** (its offices; a training's venue is separate, see below).
@@ -153,7 +165,8 @@ apps/
                           read, login, the password-reset codes and the invitation accept stay open. Those views set `authentication_classes = []`,
                           so on them a signed-in user gets no pass: the origin or the key decides. Imports no domain app
   api/v1/urls.py          declares every URL prefix: `user/`, `locations/`, `categories/`, `trainings/`, `institutes/`,
-                          `enquiries/`, `institute/trainings/`, `institute/enquiries/`, `institute/`, `admin/`, `notifications/` (one
+                          `enquiries/`, `institute/trainings/`, `institute/enquiries/`, `institute/analytics/`, `institute/`, `admin/`,
+                          `notifications/` (one
                           include per resource group; `admin/` is one include, of `control_panel`)
   common/                 the one shared app (installed, label `common`): base classes and reference data.
                           `models/`: `base.py` (`BaseModel` created_at/modified_at, `SlugModel`), `location.py`,
@@ -228,13 +241,23 @@ apps/
                           `purge_old`), `emails.py` and `tasks.py` (the email task, `purge_notifications`), management command
                           `purge_notifications`; API `notifications/` (list, `unread-count/`, `{id}/read/`, `read-all/`) for any
                           signed-in user, so it is not in `control_panel`. Imports no domain app
+  analytics/              the enquiry reports. No models yet (page views are planned). `constants.py` (`ReportPeriod`, `TrendInterval`,
+                          the breakdown limits), `services.py` (pure date and percent helpers: `period_range`, `day_bounds`,
+                          `week_windows`, `buckets`, `percent`, `change_percent`; every `today` is injectable for tests),
+                          `selectors.py` (read-only queries that take an `Enquiry` queryset, all rows for the admin and one institute's
+                          for the portal: `enquiry_trend`, `admin_summary`, `breakdown`, `institute_conversion`, `portal_summary`,
+                          `training_table`), `api/v1/` (the shared serializers and the base views `TrendView`, `BreakdownView`,
+                          `PeriodsView`, and the portal API `institute/analytics/`: `summary/`, `trend/`, `trainings/`, `periods/`).
+                          The admin API is in `control_panel` (`admin/reports/`). Reads `enquiries` (and `institutes.permissions`);
+                          only `control_panel` and `apps/api/v1/urls.py` import it
   control_panel/          the one home of the admin API, served under `admin/`. No models. `api/v1/` is flat for now: one
                           `serializers.py`, `views.py`, `urls.py`, `filters.py` and `selectors.py` (read-only queries that join several apps, today the institute activity timeline; split them per resource if they
                           grow). Groups: `users/admins/` (`users.manage_admins`; Super Admin only, no DELETE),
                           `categories/` (`users.manage_categories`, no DELETE), `institutes/` (review actions, document
                           review and download, `{slug}/activity/`: the review timeline; `users.manage_institutes`), `trainings/` (approve, request-changes,
-                          reject, and `PATCH {slug}/` to feature or un-feature; `users.manage_trainings`), `enquiries/` (list and `summary/` only, read-only; `users.manage_enquiries`);
-                          `GET admin/` lists the five. Also `dashboard/summary/` (a plain `path`, so not in that list): the
+                          reject, and `PATCH {slug}/` to feature or un-feature; `users.manage_trainings`), `enquiries/` (list and `summary/` only, read-only, `?period=` keeps the enquiries created in a report period; `users.manage_enquiries`);
+                          `GET admin/` lists the five. Also `reports/` (`summary/`, `trend/`, `breakdown/`, `institutes/`, `periods/`; read-only,
+                          from `analytics.selectors`; `users.manage_enquiries`) and `dashboard/summary/`, plain `path`s so not in that list: the
                           console's cards for institutes, trainings and enquiries in one call, a section per permission
                           (`HasAnyPlatformPermission`; a section the caller may not see is left out), from each app's
                           `services.admin_counts`. List and detail rows carry annotated counts, each a correlated `COUNT` subquery on
@@ -253,14 +276,15 @@ docs/  design/            see "Source of truth"
 graphify-out/             the generated knowledge graph (graph.json, GRAPH_REPORT.md, graph.html); written by graphify, never hand-edited; only graph.json and GRAPH_REPORT.md are committed
 ```
 
-Planned apps (not created yet): `analytics`; later `applications`,
-`learners`, `reviews`. Planned in `users`: a password-reset endpoint that consumes a verified `OTPPurpose.PASSWORD_RESET`
+Planned apps (not created yet): later `applications`,
+`learners`, `reviews`. Planned in `analytics`: page views (a `TrainingViewDaily` table, a browser beacon that needs the app key and counts a
+visitor once a day, then the portal's `page_views`, per-training `views` and `enquiry_rate`; `docs/analytics-checklist.md`, Phase 2). Planned in `users`: a password-reset endpoint that consumes a verified `OTPPurpose.PASSWORD_RESET`
 code (send and verify exist; nothing sets the new password yet), and forcing a new admin to change the initial password
 (`must_change_password`). Planned in `training`: a status log of its own, so training approvals and rejections join the institute activity timeline.
 Planned in `notification`: a link per event in the email (needs the frontend routes) and email for the other admin events (a registry entry each).
 Each app (except `control_panel`, which has no models) follows `models.py`, `admin.py`, `migrations/`, `api/v1/{serializers,views,urls}.py`
 (`apps/users/api/v1/urls/users.py` and the modules in `apps/common/api/v1/urls/`, `apps/institutes/api/v1/urls/`,
-`apps/training/api/v1/urls/` and `apps/enquiries/api/v1/urls/` are the package form: one module per URL group; `apps/common/models/` likewise has one
+`apps/training/api/v1/urls/`, `apps/enquiries/api/v1/urls/` and `apps/analytics/api/v1/urls/` are the package form: one module per URL group; `apps/common/models/` likewise has one
 module per model group, its `__init__.py` imports them all so every model registers, and callers import by module path,
 e.g. `apps.common.models.location`).
 
@@ -281,7 +305,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 | dev server | `python manage.py runserver` |
 | list URLs and their views | `DEBUG=true python manage.py show_urls` (django-extensions: `DEBUG` must be in the process environment, because `settings/__init__.py` imports `base` before `env.py` can set it; filter with `grep institute/trainings`) |
 | task worker | `python manage.py qcluster` (needs Redis); without it, staff invitation emails, one-time-code emails, notification emails and search-vector refreshes (institute rename, category rename or move) stay queued; it does not reload code, so restart it after changing a task or a service it calls |
-| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
+| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
 | lint / typecheck | unverified - pylint is in dev.txt but there is no config |
 | query the knowledge graph | `graphify query "<symbol or phrase>"`, `graphify explain "<name>"`, `graphify path "<A>" "<B>" --undirected`. `query` matches keywords ("which tests cover X" also hits anything named `cover`), so name the symbol; `path` is directed by default and finds nothing for most pairs without `--undirected` |
 | refresh the knowledge graph | `graphify update .` after code changes (code only, no LLM, no API key). After a docs change run `/graphify --update` in Claude Code. For a full rebuild first delete `graph.json`, `graph.html`, `GRAPH_REPORT.md` and `manifest.json` in `graphify-out/` (keep `cache/`, so unchanged docs are not read again), then run `/graphify .`; otherwise the shrink guard refuses to write a smaller graph. graphify is installed on the machine (`uv tool`), it is not in `requirements/` |
@@ -468,6 +492,21 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 - **Tests for notifications:** `TestCase` does not run `transaction.on_commit` callbacks, so a test that checks the email queue
   uses `captureOnCommitCallbacks(execute=True)` and mocks `apps.notification.services.async_task`. `create_admin` and the
   review, registration and enquiry services now write notification rows, so a test that counts notifications filters by type.
+- **Reports are all-time except the trend** (`apps/analytics`). `admin_summary`'s `total` equals the dashboard's `enquiries.total`
+  (both count every enquiry); a number that must follow the period goes through `selectors.enquiry_trend` or
+  `AdminEnquiryFilter.period`. The conversion rate is a snapshot (enquiries currently `CONVERTED` over all enquiries): there is no
+  status history, so it never means "converted during a period" and a recent period understates it. "This week" is rolling (the
+  last 7 days), not the calendar week.
+- **Report dates:** a period is a whole-day range between local midnights (`analytics.services.day_bounds`, filtered with
+  `created_at__gte` and `__lt`) and the trend counts by local day (`TruncDate` uses Asia/Kathmandu), so use `timezone.localdate()` and
+  pass `today=` in tests. `apps.common.utils.helpers.get_today()` is `timezone.now().astimezone().date()`, which is the server's OS
+  timezone, not Kathmandu: never use it for reports.
+- **The profile's `permissions` list is only the explicit grants** (`ProfileSerializer.get_permissions`). The Super Admin passes
+  `has_perm` through `is_superuser`, so its list can be empty: a frontend that hides a report by that list must treat `SUPER_ADMIN` as
+  having every permission.
+- **Tests for reports:** `created_at` is `auto_now_add`, so tests move it with `QuerySet.update()`
+  (`apps/analytics/tests/helpers.make_enquiry_days_ago`); the query-count tests warm the user's permission cache first, because it
+  loads once per user object.
 - `validate_attachment` reads `settings.ATTACHMENT_MAX_UPLOAD_SIZE`, which is not defined yet; image
   uploads raise `AttributeError` until it is added to `base.py`.
 

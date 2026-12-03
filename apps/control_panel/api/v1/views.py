@@ -16,10 +16,17 @@ from django.db.models.functions import Coalesce
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.decorators import action
 from rest_framework.filters import OrderingFilter, SearchFilter
-from rest_framework.generics import GenericAPIView, RetrieveAPIView, get_object_or_404
+from rest_framework.generics import (
+    GenericAPIView,
+    ListAPIView,
+    RetrieveAPIView,
+    get_object_or_404,
+)
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.analytics import selectors as analytics_selectors
+from apps.analytics.api.v1 import views as analytics_views
 from apps.common.models.category import Category
 from apps.common.viewsets import (
     CreateListRetrieveUpdateViewSet,
@@ -38,8 +45,10 @@ from apps.control_panel.api.v1.serializers import (
     AdminDashboardSummarySerializer,
     AdminDocumentSerializer,
     AdminEnquiryListSerializer,
+    AdminInstituteConversionSerializer,
     AdminInstituteListSerializer,
     AdminInstituteSerializer,
+    AdminReportSummarySerializer,
     AdminSerializer,
     AdminTrainingFeaturedSerializer,
     AdminTrainingListSerializer,
@@ -507,3 +516,42 @@ class AdminEnquiryViewSet(ListViewSet):
         return Response(
             enquiry_services.counts(self.filter_queryset(self.get_queryset()))
         )
+
+
+# reports
+class ReportAccess:
+    """Every report: admins with `manage_enquiries`, reading every institute's enquiries."""
+
+    permission_classes = [HasPlatformPermission]
+    required_permission = "users.manage_enquiries"
+
+    def get_enquiries(self):
+        return Enquiry.objects.all()
+
+
+class AdminReportSummaryView(ReportAccess, RetrieveAPIView):
+    serializer_class = AdminReportSummarySerializer
+
+    def get_object(self):
+        return analytics_selectors.admin_summary(self.get_enquiries())
+
+
+class AdminReportTrendView(ReportAccess, analytics_views.TrendView):
+    pass
+
+
+class AdminReportBreakdownView(ReportAccess, analytics_views.BreakdownView):
+    pass
+
+
+class AdminReportPeriodsView(ReportAccess, analytics_views.PeriodsView):
+    pass
+
+
+class AdminReportInstitutesView(ReportAccess, ListAPIView):
+    """The conversion table: paged (limit / offset), most enquiries first."""
+
+    serializer_class = AdminInstituteConversionSerializer
+
+    def get_queryset(self):
+        return analytics_selectors.institute_conversion(self.get_enquiries())

@@ -28,4 +28,29 @@ urlpatterns = [
         views.AdminDocumentDownloadView.as_view(),
         name="admin-document-download",
     ),
+    path(
+        "reports/summary/",
+        views.AdminReportSummaryView.as_view(),
+        name="admin-report-summary",
+    ),
+    path(
+        "reports/trend/",
+        views.AdminReportTrendView.as_view(),
+        name="admin-report-trend",
+    ),
+    path(
+        "reports/breakdown/",
+        views.AdminReportBreakdownView.as_view(),
+        name="admin-report-breakdown",
+    ),
+    path(
+        "reports/institutes/",
+        views.AdminReportInstitutesView.as_view(),
+        name="admin-report-institutes",
+    ),
+    path(
+        "reports/periods/",
+        views.AdminReportPeriodsView.as_view(),
+        name="admin-report-periods",
+    ),
 ] + router.urls

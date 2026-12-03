@@ -3,6 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
 
+from apps.analytics.services import percent
 from apps.common import services as common_services
 from apps.common.models.category import Category
 from apps.common.serializers import (
@@ -426,3 +427,38 @@ class AdminDashboardSummarySerializer(serializers.Serializer):
     institutes = DashboardInstituteCountsSerializer(required=False)
     trainings = DashboardTrainingCountsSerializer(required=False)
     enquiries = DashboardEnquiryCountsSerializer(required=False)
+
+
+# reports
+class WeekSerializer(serializers.Serializer):
+    count = serializers.IntegerField()
+    start = serializers.DateField()
+    end = serializers.DateField()
+
+
+class AdminReportSummarySerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    trainings_with_enquiries = serializers.IntegerField()
+    converted = serializers.IntegerField()
+    conversion_rate = serializers.FloatField(allow_null=True)
+    this_week = WeekSerializer()
+    last_week = WeekSerializer()
+    change_percent = serializers.FloatField(allow_null=True)
+
+
+class AdminInstituteConversionSerializer(serializers.Serializer):
+    institute = serializers.SerializerMethodField()
+    enquiries = serializers.IntegerField()
+    contacted = serializers.IntegerField()
+    converted = serializers.IntegerField()
+    conversion_rate = serializers.SerializerMethodField()
+
+    def get_institute(self, row):
+        return {
+            "id": row["institute_id"],
+            "slug": row["institute__slug"],
+            "name": row["institute__name"],
+        }
+
+    def get_conversion_rate(self, row):
+        return percent(row["converted"], row["enquiries"])
