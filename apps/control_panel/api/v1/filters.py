@@ -2,6 +2,8 @@ import django_filters
 from django.db.models import Exists, OuterRef, Q
 from django_filters import BaseInFilter
 
+from apps.analytics import services as analytics_services
+from apps.analytics.constants import ReportPeriod
 from apps.common.models.category import Category
 from apps.enquiries.models import Enquiry
 from apps.institutes.constants import DocumentStatus, InstituteStatus
@@ -56,6 +58,9 @@ class AdminInstituteFilter(django_filters.FilterSet):
 class AdminEnquiryFilter(django_filters.FilterSet):
     institute = django_filters.CharFilter(field_name="institute__slug")
     category = django_filters.CharFilter(method="filter_category")
+    period = django_filters.ChoiceFilter(
+        choices=ReportPeriod.CHOICES, method="filter_period"
+    )
 
     class Meta:
         model = Enquiry
@@ -67,3 +72,9 @@ class AdminEnquiryFilter(django_filters.FilterSet):
             Q(training__category__slug=value)
             | Q(training__category__parent__slug=value)
         )
+
+    def filter_period(self, queryset, name, value):
+        start, end = analytics_services.day_bounds(
+            *analytics_services.period_range(value)
+        )
+        return queryset.filter(created_at__gte=start, created_at__lt=end)

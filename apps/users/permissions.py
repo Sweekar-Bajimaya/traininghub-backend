@@ -11,6 +11,7 @@ class IsPlatformAdmin(BasePermission):
 
 class HasPlatformPermission(IsPlatformAdmin):
     """Set `required_permission = "users.manage_enquiries"` on the view."""
+
     def has_permission(self, request, view):
         return super().has_permission(request, view) and request.user.has_perm(
             view.required_permission
@@ -24,7 +25,8 @@ class HasAnyPlatformPermission(IsPlatformAdmin):
 
     def has_permission(self, request, view):
         return super().has_permission(request, view) and any(
-            request.user.has_perm(permission) for permission in view.required_permissions
+            request.user.has_perm(permission)
+            for permission in view.required_permissions
         )
 
 

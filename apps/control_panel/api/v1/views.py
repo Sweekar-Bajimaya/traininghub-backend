@@ -16,10 +16,17 @@ from django.db.models.functions import Coalesce
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.decorators import action
 from rest_framework.filters import OrderingFilter, SearchFilter
-from rest_framework.generics import GenericAPIView, RetrieveAPIView, get_object_or_404
+from rest_framework.generics import (
+    GenericAPIView,
+    ListAPIView,
+    RetrieveAPIView,
+    get_object_or_404,
+)
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.analytics import selectors as analytics_selectors
+from apps.analytics.api.v1 import views as analytics_views
 from apps.common.models.category import Category
 from apps.common.viewsets import (
     CreateListRetrieveUpdateViewSet,
@@ -38,14 +45,18 @@ from apps.control_panel.api.v1.serializers import (
     AdminDashboardSummarySerializer,
     AdminDocumentSerializer,
     AdminEnquiryListSerializer,
+    AdminInstituteConversionSerializer,
     AdminInstituteListSerializer,
     AdminInstituteSerializer,
+    AdminReportSummarySerializer,
+    AdminReviewQueueSerializer,
     AdminSerializer,
     AdminTrainingFeaturedSerializer,
     AdminTrainingListSerializer,
     AdminTrainingSerializer,
     DocumentReviewSerializer,
     ReasonSerializer,
+    ReviewQueueQuerySerializer,
 )
 from apps.enquiries import services as enquiry_services
 from apps.enquiries.models import Enquiry
@@ -133,6 +144,22 @@ class AdminDashboardSummaryView(RetrieveAPIView):
         return summary
 
 
+class AdminReviewQueueView(RetrieveAPIView):
+    """The dashboard's "Needs your review" list: institutes waiting for approval (new or resubmitted),
+    approved institutes whose owner uploaded a rejected document again, and submitted trainings,
+    newest first. `?limit=` (default 5, at most 20) cuts the list, not `counts`. A kind is left
+    out when the caller lacks its permission; an admin with neither gets 403. Not cached."""
+
+    serializer_class = AdminReviewQueueSerializer
+    permission_classes = [HasAnyPlatformPermission]
+    required_permissions = ("users.manage_institutes", "users.manage_trainings")
+
+    def get_object(self):
+        query = ReviewQueueQuerySerializer(data=self.request.query_params)
+        query.is_valid(raise_exception=True)
+        return selectors.review_queue(self.request.user, **query.validated_data)
+
+
 # admins
 class AdminViewSet(CreateListRetrieveUpdateViewSet):
     """Super Admin only. No DELETE: suspend through user/users/{id}/status/."""
@@ -194,18 +221,6 @@ def _trainings_count():
     """All trainings of the institute, any status. A correlated subquery: no join fan-out."""
     counted = (
         Training.objects.filter(institute=OuterRef("pk"))
-        .order_by()
-        .annotate(n=Func(F("pk"), function="COUNT", output_field=IntegerField()))
-    )
-    return Coalesce(Subquery(counted.values("n"), output_field=IntegerField()), 0)
-
-
-def _pending_documents_count():
-    """Documents of the institute waiting for an admin (new, or rejected and uploaded again)."""
-    counted = (
-        InstituteDocument.objects.filter(
-            institute=OuterRef("pk"), status__in=DocumentStatus.AWAITING_REVIEW
-        )
         .order_by()
         .annotate(n=Func(F("pk"), function="COUNT", output_field=IntegerField()))
     )
@@ -283,7 +298,7 @@ class AdminInstituteViewSet(ReadOnlyViewSet):
                 )
                 .annotate(
                     trainings_count=_trainings_count(),
-                    pending_documents_count=_pending_documents_count(),
+                    pending_documents_count=selectors.pending_documents_count(),
                 )
             )
         return (
@@ -507,3 +522,42 @@ class AdminEnquiryViewSet(ListViewSet):
         return Response(
             enquiry_services.counts(self.filter_queryset(self.get_queryset()))
         )
+
+
+# reports
+class ReportAccess:
+    """Every report: admins with `manage_enquiries`, reading every institute's enquiries."""
+
+    permission_classes = [HasPlatformPermission]
+    required_permission = "users.manage_enquiries"
+
+    def get_enquiries(self):
+        return Enquiry.objects.all()
+
+
+class AdminReportSummaryView(ReportAccess, RetrieveAPIView):
+    serializer_class = AdminReportSummarySerializer
+
+    def get_object(self):
+        return analytics_selectors.admin_summary(self.get_enquiries())
+
+
+class AdminReportTrendView(ReportAccess, analytics_views.TrendView):
+    pass
+
+
+class AdminReportBreakdownView(ReportAccess, analytics_views.BreakdownView):
+    pass
+
+
+class AdminReportPeriodsView(ReportAccess, analytics_views.PeriodsView):
+    pass
+
+
+class AdminReportInstitutesView(ReportAccess, ListAPIView):
+    """The conversion table: paged (limit / offset), most enquiries first."""
+
+    serializer_class = AdminInstituteConversionSerializer
+
+    def get_queryset(self):
+        return analytics_selectors.institute_conversion(self.get_enquiries())
