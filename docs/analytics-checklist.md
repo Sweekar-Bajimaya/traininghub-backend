@@ -1,6 +1,6 @@
 # Analytics and reports: implementation checklist (TrainingHub backend)
 
-> **Status (2026-12-02): Phase 1 (R0 to R5) is built and its boxes are ticked; Phase 2 (V1 to V4, page views) is planned.** Scope and every decision below were confirmed on 2026-12-02. This is a
+> **Status (2026-12-03): Phase 1 (R0 to R5) and Phase 2 (V1 to V4, page views) are built and their boxes are ticked.** Scope and every decision below were confirmed on 2026-12-02. This is a
 > record of the plan, not of the code: where they differ, the code wins (same rule as the other checklists). Mirrored in
 > Notion as "Analytics and reports: implementation checklist (TrainingHub backend)". Work on a branch such as
 > `feature/analytics-reports` and do the milestones in order. Every milestone ends with a green test run and a docs update
@@ -62,7 +62,7 @@ Base `/api/v1/`. Dates are `YYYY-MM-DD` Nepal dates, not timestamps. Percentages
 | `period` | the two `trend/` endpoints; `admin/enquiries/` and its `summary/` | `last-7-days`, `last-month`, `this-month`, `last-90-days`. The trend defaults to `last-month`; the enquiry list has no default (no filter until asked). |
 | `interval` | the two `trend/` endpoints | `day` or `week`. Default: `day`, except `week` for `last-90-days`. |
 | `by` | `admin/reports/breakdown/` | `training`, `institute` or `category` (required) |
-| `limit` | `admin/reports/breakdown/` | 1 to 50, default 8 |
+| `limit` | `admin/reports/breakdown/` | 1 to 50, default 10 |
 | `limit`, `offset` | the paged lists | the project default paging (page size 10, `limit` capped at 100) |
 
 An unknown value is a 400, never a silent default: `{"period": ["\"foo\" is not a valid choice."]}`.
@@ -126,8 +126,8 @@ An unknown value is a 400, never a silent default: `{"period": ["\"foo\" is not 
   "by": "institute",
   "total": 174,
   "results": [
-    {"id": 3, "name": "Everest Accounting Center", "count": 38, "share": 21.8},
-    {"id": 5, "name": "Himalayan Barista Academy", "count": 33, "share": 19.0}
+    {"id": 3, "name": "Everest Accounting Center", "count": 38},
+    {"id": 5, "name": "Himalayan Barista Academy", "count": 33}
   ]
 }
 ```
@@ -156,16 +156,16 @@ An unknown value is a 400, never a silent default: `{"period": ["\"foo\" is not 
     {"status": "CONTACTED", "label": "Contacted", "count": 8, "share": 21.1},
     "... one entry per status, in this order: NEW, CONTACTED, FOLLOW_UP, INTERESTED, CONVERTED, NOT_INTERESTED, CLOSED"
   ],
-  "page_views": null
+  "page_views": 412
 }
 ```
 
-`GET institute/analytics/trainings/` (one row; `views` and `enquiry_rate` are `null` until Phase 2)
+`GET institute/analytics/trainings/` (one row; `views` is a count, `0` when none, and `enquiry_rate` is enquiries over views, `null` when there are no views)
 
 ```json
 {
   "training": {"id": 7, "slug": "tally-prime-computerized-accounting", "title": "Tally Prime & Computerized Accounting"},
-  "enquiries": 21, "converted": 5, "conversion_rate": 23.8, "views": null, "enquiry_rate": null
+  "enquiries": 21, "converted": 5, "conversion_rate": 23.8, "views": 180, "enquiry_rate": 11.7
 }
 ```
 
@@ -181,6 +181,12 @@ An unknown value is a 400, never a silent default: `{"period": ["\"foo\" is not 
     {"value": "last-90-days", "label": "90 days"}
   ]
 }
+```
+
+`POST analytics/views/` with the body `{"training": "tally-prime-computerized-accounting"}` answers 200 (`false` means this visitor already counted this training today):
+
+```json
+{"counted": true}
 ```
 
 ### What each period means
@@ -214,6 +220,11 @@ short; it has `"partial": true`. Ask for `interval=day` to avoid a partial bucke
 - The cards are all-time and do not move with the dropdown. A `null` rate or `change_percent` shows as "-".
 - "This week" is the rolling last 7 days, not the calendar week. The dates are in the answer, so label it from them.
 - "Avg per live training" stays static in the frontend. There are no location, visitor or interested-user numbers.
+- Page views: call `POST analytics/views/` with `{"training": "<slug>"}` from the browser once when a training page opens (our
+  frontend's origin is enough; another client sends its `App-Key`). `counted: false` only means this visitor already counted today,
+  so ignore it. Do not call it from the Next.js server: every visitor would share one address and user agent, so only one view a day
+  would count. 400 means an unknown or not-live training, 429 too many calls from one address. The portal's `page_views`, `views`
+  and `enquiry_rate` are numbers now (`0` when there are no views; `enquiry_rate` is `null` without views).
 
 ## Phase 1: enquiry reports and the trend filter (no migration)
 
@@ -293,7 +304,7 @@ class TrendInterval:
 
 WEEK_DAYS = 7
 BREAKDOWNS = ("training", "institute", "category")
-BREAKDOWN_DEFAULT_LIMIT = 8
+BREAKDOWN_DEFAULT_LIMIT = 10
 BREAKDOWN_MAX_LIMIT = 50
 ```
 
@@ -544,7 +555,7 @@ GROUPS = {
 
 
 def breakdown(enquiries, by, limit):
-    """The top `limit` groups by enquiry count, with the true total and each group's share of it."""
+    """The top `limit` groups by enquiry count, with the true total."""
     group_id, group_name = GROUPS[by]
     rows = (
         enquiries.annotate(group_id=group_id, group_name=group_name)
@@ -562,7 +573,6 @@ def breakdown(enquiries, by, limit):
                 "id": row["group_id"],
                 "name": row["group_name"],
                 "count": row["count"],
-                "share": services.percent(row["count"], total) or 0.0,
             }
             for row in rows
         ],
@@ -807,7 +817,6 @@ class BreakdownRowSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
     count = serializers.IntegerField()
-    share = serializers.FloatField()
 
 
 class BreakdownSerializer(serializers.Serializer):
@@ -1154,7 +1163,7 @@ graphify update .
 
 ### V1. The table
 
-- [ ] `apps/analytics/models.py`, `admin.py` (leave the model out of the admin site, or register it read-only), then
+- [x] `apps/analytics/models.py`, `admin.py` (leave the model out of the admin site, or register it read-only), then
   `python manage.py makemigrations analytics`.
 
 ```python
@@ -1284,13 +1293,13 @@ urlpatterns = [path("views/", views.TrainingViewCreateView.as_view(), name="trai
 Tests (`apps/analytics/tests/test_views.py`; mock nothing: use the test Redis, and clear `analytics_view_*` in `setUp` with
 `cache.delete_pattern`, never `cache.clear()`)
 
-- [ ] The first call counts and the same visitor's second call does not (`counted` false); a different user agent counts; the next day
+- [x] The first call counts and the same visitor's second call does not (`counted` false); a different user agent counts; the next day
   counts again (pass `today`).
-- [ ] No app key and no allowed `Origin` is 403; a draft, a non-public or an unknown slug is 400.
-- [ ] Two concurrent first views end with one row and `views == 2` (call the `IntegrityError` branch by creating the row between the
+- [x] No app key and no allowed `Origin` is 403; a draft, a non-public or an unknown slug is 400.
+- [x] Two concurrent first views end with one row and `views == 2` (call the `IntegrityError` branch by creating the row between the
   `update` and the `create`).
-- [ ] The Redis key never contains the IP or the user agent.
-- [ ] The throttle scope exists in `DEFAULT_THROTTLE_RATES`.
+- [x] The Redis key never contains the IP or the user agent.
+- [x] The throttle scope exists in `DEFAULT_THROTTLE_RATES`.
 
 ### V3. Fill the portal's numbers
 
@@ -1342,20 +1351,21 @@ def total_page_views(institute_id):
     ).aggregate(n=Sum("views"))["n"] or 0
 ```
 
-- [ ] `portal_summary(enquiries, institute_id)` sets `"page_views": total_page_views(institute_id)`.
-- [ ] `PortalTrainingsView.get_queryset` returns `selectors.training_table(self.request.user.membership.institute_id)`.
-- [ ] `PortalTrainingRowSerializer` reads model rows: `training` is `{id, slug, title}` from the training, `enquiries`, `converted`, `views`
+- [x] `portal_summary(enquiries, institute_id)` sets `"page_views": total_page_views(institute_id)`.
+- [x] `PortalTrainingsView.get_queryset` returns `selectors.training_table(self.request.user.membership.institute_id)`.
+- [x] `PortalTrainingRowSerializer` reads model rows: `training` is `{id, slug, title}` from the training, `enquiries`, `converted`, `views`
   come from `enquiry_count`, `converted_count`, `view_count`, and `enquiry_rate = percent(enquiries, views)` (`null` when there are
   no views).
-- [ ] Tests: a training with views and no enquiry shows with `enquiry_rate` 0.0; one with enquiries and no views shows `enquiry_rate`
+- [x] Tests: a training with views and no enquiry shows with `enquiry_rate` 0.0; one with enquiries and no views shows `enquiry_rate`
   `null`; `page_views` counts only `APPROVED` trainings of the caller's institute.
 
 ### V4. Docs and deploy
 
-- [ ] Set `NUM_PROXIES` in the settings to the number of proxies in front of Django: today it is unset, so DRF reads the whole
-  `X-Forwarded-For` header, which a visitor can fake (it would inflate views).
-- [ ] The new throttle rate is in `base.py`; Redis must be up (the dedupe fails closed with a 500, like the enquiry limits).
-- [ ] `CLAUDE.md` and `System Design.md`: the model, the endpoint, the throttle scope, the landmines below; `makemigrations --check`
+- [x] Set `NUM_PROXIES` to the number of proxies in front of Django. Done: an environment variable read in `base.py` (default 0).
+  Unset, DRF read the whole `X-Forwarded-For` header, which a visitor can fake (it would inflate views). Set it per deploy: 0 for
+  `runserver`, 1 behind one nginx or load balancer, 2 behind a CDN plus nginx.
+- [x] The new throttle rate is in `base.py`; Redis must be up (the dedupe fails closed with a 500, like the enquiry limits).
+- [x] `CLAUDE.md` and `System Design.md`: the model, the endpoint, the throttle scope, the landmines below; `makemigrations --check`
   is clean after V1's migration; `graphify update .`.
 
 ## Done criteria for every milestone

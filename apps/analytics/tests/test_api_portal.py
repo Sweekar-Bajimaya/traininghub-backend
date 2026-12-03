@@ -1,6 +1,9 @@
+from datetime import timedelta
+
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.analytics.tests.helpers import make_enquiry_days_ago
+from apps.analytics.tests.helpers import make_enquiry_days_ago, make_views
 from apps.enquiries.constants import EnquiryStatus
 from apps.enquiries.tests.helpers import (
     PASSWORD,
@@ -13,6 +16,7 @@ from apps.enquiries.tests.helpers import (
 )
 from apps.institutes.constants import MemberRole
 from apps.institutes.models import InstituteMember
+from apps.training.constants import TrainingStatus
 from apps.users.constants import Role
 
 PORTAL = "/api/v1/institute/analytics/"
@@ -78,9 +82,19 @@ class SummaryTests(PortalTestCase):
         data = self.client.get(self.URL).data
         self.assertEqual((data["total"], data["converted"]), (0, 0))
         self.assertIsNone(data["conversion_rate"])
-        self.assertIsNone(data["page_views"])  # waits for Phase 2
+        self.assertEqual(data["page_views"], 0)
         self.assertEqual(len(data["by_status"]), 7)
         self.assertTrue(all(row["count"] == 0 and row["share"] == 0.0 for row in data["by_status"]))
+
+    def test_page_views_count_only_the_approved_trainings_of_this_institute(self):
+        yesterday = timezone.localdate() - timedelta(days=1)
+        make_views(self.training, 4)
+        make_views(self.training, 3, day=yesterday)  # another day of the same training
+        make_views(
+            make_training(self.institute, title="Hidden", status=TrainingStatus.UNPUBLISHED), 50
+        )  # no longer approved
+        make_views(self.other_training, 100)  # another institute
+        self.assertEqual(self.client.get(self.URL).data["page_views"], 7)
 
     def test_the_numbers_and_the_status_split(self):
         make_enquiry(self.training)
@@ -153,9 +167,41 @@ class TrainingTableTests(PortalTestCase):
             (first["enquiries"], first["converted"], first["conversion_rate"]), (3, 1, 33.3)
         )
         self.assertEqual((other["enquiries"], other["conversion_rate"]), (1, 0.0))
-        # page views arrive with Phase 2
-        self.assertIsNone(first["views"])
+        # no views yet: a count of 0, and no rate (a share of nothing)
+        self.assertEqual(first["views"], 0)
         self.assertIsNone(first["enquiry_rate"])
+
+    def test_a_training_with_views_and_no_enquiry_still_shows(self):
+        make_views(self.training, 10)
+        data = self.client.get(self.URL).data
+        self.assertEqual(data["count"], 1)
+        row = data["results"][0]
+        self.assertEqual(row["training"]["title"], "Alpha course")
+        self.assertEqual((row["enquiries"], row["views"]), (0, 10))
+        self.assertEqual(row["enquiry_rate"], 0.0)  # viewed, never enquired
+        self.assertIsNone(row["conversion_rate"])  # no enquiries to convert
+
+    def test_the_enquiry_rate_is_enquiries_over_views(self):
+        make_views(self.training, 5)
+        make_views(self.training, 3, day=timezone.localdate() - timedelta(days=1))
+        make_enquiry(self.training)
+        make_enquiry(self.training)
+        row = self.client.get(self.URL).data["results"][0]
+        self.assertEqual((row["enquiries"], row["views"], row["enquiry_rate"]), (2, 8, 25.0))
+
+    def test_enquiries_come_first_then_views_and_a_quiet_training_is_left_out(self):
+        viewed = make_training(self.institute, title="Viewed only")
+        make_training(self.institute, title="Quiet")  # no enquiry and no view
+        make_views(viewed, 100)
+        make_enquiry(self.training)
+        titles = [row["training"]["title"] for row in self.client.get(self.URL).data["results"]]
+        self.assertEqual(titles, ["Alpha course", "Viewed only"])
+
+    def test_another_institutes_views_do_not_show(self):
+        make_views(self.other_training, 100)
+        make_enquiry(self.training)
+        data = self.client.get(self.URL).data
+        self.assertEqual([row["views"] for row in data["results"]], [0])
 
     def test_it_is_paged(self):
         make_enquiry(self.training)
@@ -185,6 +231,7 @@ class QueryCountTests(PortalTestCase):
             training = make_training(self.institute, title=f"Course {i}")
             make_enquiry(training)
             make_enquiry(self.training)
+            make_views(training, 3)  # views are summed per row too: still no query per row
         for url, expected in before.items():
             with self.subTest(url=url):
                 self.assertEqual(count_queries(lambda url=url: self.client.get(url)), expected)

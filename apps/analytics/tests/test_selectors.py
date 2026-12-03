@@ -115,7 +115,7 @@ class ReportSelectorTests(TestCase):
     def test_the_status_split_sums_to_the_total(self):
         make_enquiry(self.training)
         make_enquiry(self.training, status=EnquiryStatus.CONTACTED)
-        result = selectors.portal_summary(Enquiry.objects.all())
+        result = selectors.portal_summary(Enquiry.objects.all(), self.institute.pk)
         self.assertEqual(
             sum(row["count"] for row in result["by_status"]), result["total"]
         )

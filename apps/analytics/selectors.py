@@ -1,13 +1,17 @@
 from datetime import timedelta
 
-from django.db.models import F, Q
+from django.db.models import F, IntegerField, OuterRef, Q, Subquery, Sum
 from django.db.models.aggregates import Count
 from django.db.models.functions import Coalesce, TruncDate
 
 from apps.analytics import services
 from apps.analytics.constants import WEEK_DAYS, ReportPeriod, TrendInterval
+from apps.analytics.models import TrainingViewDaily
 from apps.enquiries import services as enquiry_services
 from apps.enquiries.constants import EnquiryStatus
+from apps.enquiries.models import Enquiry
+from apps.training.constants import TrainingStatus
+from apps.training.models import Training
 
 STATUS_LABELS = dict(EnquiryStatus.CHOICES)
 
@@ -108,7 +112,7 @@ GROUPS = {
 
 
 def breakdown(enquiries, by, limit):
-    """The top `limit` groups by enquiry count, with the true total and each group's share of it."""
+    """The top `limit` groups by enquiry count, with the true total."""
     group_id, group_name = GROUPS[by]
     rows = (
         enquiries.annotate(group_id=group_id, group_name=group_name)
@@ -126,7 +130,6 @@ def breakdown(enquiries, by, limit):
                 "id": row["group_id"],
                 "name": row["group_name"],
                 "count": row["count"],
-                "share": services.percent(row["count"], total) or 0.0,
             }
             for row in rows
         ],
@@ -148,9 +151,10 @@ def institute_conversion(enquiries):
     )
 
 
-def portal_summary(enquiries):
+def portal_summary(enquiries, institute_id):
     """All time, for one institute. `by_status` comes from `enquiries.services.summary`, the call
-    behind `institute/summary/`, so the two screens cannot disagree. `page_views` waits for Phase 2."""
+    behind `institute/summary/`, so the two screens cannot disagree. `page_views` is the views of the
+    institute's approved trainings (`total_page_views`)."""
     counts = enquiry_services.summary(enquiries)
     total = counts["total"]
     converted = counts["by_status"][EnquiryStatus.CONVERTED]
@@ -167,19 +171,48 @@ def portal_summary(enquiries):
             }
             for status in EnquiryStatus.VALUES
         ],
-        "page_views": None,
+        "page_views": total_page_views(institute_id),
     }
 
 
-def training_table(enquiries):
-    """One row per training that has enquiries (all time). Phase 2 (V3) replaces this with a query
-    that starts from the institute's trainings, so a training with views and no enquiry shows too."""
+def _per_training(rows, aggregate):
+    return Coalesce(
+        Subquery(
+            rows.filter(training=OuterRef("pk"))
+            .order_by()
+            .values("training")
+            .annotate(n=aggregate)
+            .values("n"),
+            output_field=IntegerField(),
+        ),
+        0,
+    )
+
+
+def training_table(institute_id):
+    """One row per training of the institute that has an enquiry or a view (all time). It starts from
+    the trainings, not the enquiries, so a training with views and no enquiry still shows. A row is a
+    `Training` carrying `enquiry_count`, `converted_count` and `view_count`."""
     return (
-        enquiries.order_by()
-        .values("training_id", "training__slug", "training__title")
+        Training.objects.filter(institute_id=institute_id)
         .annotate(
-            enquiries=Count("pk"),
-            converted=Count("pk", filter=Q(status=EnquiryStatus.CONVERTED)),
+            enquiry_count=_per_training(Enquiry.objects.all(), Count("pk")),
+            converted_count=_per_training(
+                Enquiry.objects.filter(status=EnquiryStatus.CONVERTED), Count("pk")
+            ),
+            view_count=_per_training(TrainingViewDaily.objects.all(), Sum("views")),
         )
-        .order_by("-enquiries", "training__title", "training_id")
+        .filter(Q(enquiry_count__gt=0) | Q(view_count__gt=0))
+        .order_by("-enquiry_count", "-view_count", "title", "pk")
+    )
+
+
+def total_page_views(institute_id):
+    """All time, across the institute's approved trainings (the portal card says "Approved trainings")."""
+    return (
+        TrainingViewDaily.objects.filter(
+            training__institute_id=institute_id,
+            training__status=TrainingStatus.APPROVED,
+        ).aggregate(n=Sum("views"))["n"]
+        or 0
     )

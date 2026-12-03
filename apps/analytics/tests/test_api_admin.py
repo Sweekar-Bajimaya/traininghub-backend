@@ -177,15 +177,15 @@ class BreakdownTests(AdminReportTestCase):
 
     def rows(self, **params):
         data = self.client.get(self.URL, params).data
-        return data, [(row["name"], row["count"], row["share"]) for row in data["results"]]
+        return data, [(row["name"], row["count"]) for row in data["results"]]
 
-    def test_by_institute_most_enquiries_first_with_shares(self):
+    def test_by_institute_most_enquiries_first(self):
         for _ in range(3):
             make_enquiry(self.training)
         make_enquiry(self.other_training)
         data, rows = self.rows(by="institute")
         self.assertEqual((data["by"], data["total"]), ("institute", 4))
-        self.assertEqual(rows, [("Alpha Institute", 3, 75.0), ("Beta Institute", 1, 25.0)])
+        self.assertEqual(rows, [("Alpha Institute", 3), ("Beta Institute", 1)])
         self.assertEqual(data["results"][0]["id"], self.institute.pk)
 
     def test_by_training(self):
@@ -193,7 +193,7 @@ class BreakdownTests(AdminReportTestCase):
         make_enquiry(self.other_training)
         make_enquiry(self.other_training)
         _, rows = self.rows(by="training")
-        self.assertEqual(rows, [("Beta course", 2, 66.7), ("Alpha course", 1, 33.3)])
+        self.assertEqual(rows, [("Beta course", 2), ("Alpha course", 1)])
 
     def test_a_category_rolls_up_to_its_top_level_parent(self):
         django = make_training(
@@ -206,7 +206,7 @@ class BreakdownTests(AdminReportTestCase):
             make_enquiry(training)
         data, rows = self.rows(by="category")
         # Python, Django and the top-level training all count as Technology; Barista as Hospitality
-        self.assertEqual(rows, [("Technology", 3, 75.0), ("Hospitality", 1, 25.0)])
+        self.assertEqual(rows, [("Technology", 3), ("Hospitality", 1)])
         self.assertEqual(data["results"][0]["id"], technology.pk)
 
     def test_the_limit_cuts_the_list_but_not_the_total(self):
@@ -215,11 +215,17 @@ class BreakdownTests(AdminReportTestCase):
         data, rows = self.rows(by="institute", limit=1)
         self.assertEqual((len(rows), data["total"]), (1, 2))
 
+    def test_the_default_limit_is_ten(self):
+        for i in range(11):
+            make_enquiry(make_training(self.institute, title=f"Course {i:02d}"))
+        data, rows = self.rows(by="training")
+        self.assertEqual((len(rows), data["total"]), (10, 11))
+
     def test_ties_are_ordered_by_name(self):
         make_enquiry(self.other_training)
         make_enquiry(self.training)
         _, rows = self.rows(by="institute")
-        self.assertEqual([name for name, _, _ in rows], ["Alpha Institute", "Beta Institute"])
+        self.assertEqual([name for name, _ in rows], ["Alpha Institute", "Beta Institute"])
 
     def test_an_empty_platform(self):
         data, rows = self.rows(by="training")

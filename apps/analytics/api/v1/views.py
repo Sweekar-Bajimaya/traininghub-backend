@@ -7,10 +7,13 @@ from apps.analytics.api.v1.serializers import (
     PeriodOptionsSerializer,
     PortalSummarySerializer,
     PortalTrainingRowSerializer,
+    TrainingViewSerializer,
     TrendQuerySerializer,
     TrendSerializer,
 )
 from apps.analytics.constants import ReportPeriod
+from apps.app_key.api.v1.permissions import DistributedKeyAuthentication
+from apps.common.viewsets import ActionAPIView
 from apps.enquiries.models import Enquiry
 from apps.institutes.permissions import IsInstituteMember
 
@@ -69,7 +72,9 @@ class PortalSummaryView(PortalAccess, RetrieveAPIView):
     serializer_class = PortalSummarySerializer
 
     def get_object(self):
-        return selectors.portal_summary(self.get_enquiries())
+        return selectors.portal_summary(
+            self.get_enquiries(), self.request.user.membership.institute_id
+        )
 
 
 class PortalTrendView(PortalAccess, TrendView):
@@ -86,4 +91,13 @@ class PortalTrainingsView(PortalAccess, ListAPIView):
     serializer_class = PortalTrainingRowSerializer
 
     def get_queryset(self):
-        return selectors.training_table(self.get_enquiries())
+        return selectors.training_table(self.request.user.membership.institute_id)
+
+
+class TrainingViewsCreateViewset(ActionAPIView):
+    """The browser calls this once when a training page opens; it answers 200 with `counted`."""
+
+    serializer_class = TrainingViewSerializer
+    permission_classes = [DistributedKeyAuthentication]
+    authentication_classes = []
+    throttle_scope = "training_view"

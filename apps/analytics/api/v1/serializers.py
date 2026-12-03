@@ -1,5 +1,7 @@
 from rest_framework import serializers
+from rest_framework.throttling import BaseThrottle
 
+from apps.analytics import services
 from apps.analytics.constants import (
     BREAKDOWN_DEFAULT_LIMIT,
     BREAKDOWN_MAX_LIMIT,
@@ -8,6 +10,9 @@ from apps.analytics.constants import (
     TrendInterval,
 )
 from apps.analytics.services import percent
+from apps.institutes.constants import InstituteStatus
+from apps.training.constants import TrainingStatus
+from apps.training.models import Training
 
 
 class TrendQuerySerializer(serializers.Serializer):
@@ -51,7 +56,6 @@ class BreakdownRowSerializer(serializers.Serializer):
     id = serializers.IntegerField()
     name = serializers.CharField()
     count = serializers.IntegerField()
-    share = serializers.FloatField()
 
 
 class BreakdownSerializer(serializers.Serializer):
@@ -79,29 +83,44 @@ class PortalSummarySerializer(serializers.Serializer):
     converted = serializers.IntegerField()
     conversion_rate = serializers.FloatField(allow_null=True)
     by_status = StatusShareSerializer(many=True)
-    page_views = serializers.IntegerField(allow_null=True)  # null until Phase 2
+    page_views = serializers.IntegerField()  # all time, across the institute's approved trainings
 
 
 class PortalTrainingRowSerializer(serializers.Serializer):
+    # a row is a Training annotated by `selectors.training_table`, not a dict
     training = serializers.SerializerMethodField()
-    enquiries = serializers.IntegerField()
-    converted = serializers.IntegerField()
+    enquiries = serializers.IntegerField(source="enquiry_count")
+    converted = serializers.IntegerField(source="converted_count")
     conversion_rate = serializers.SerializerMethodField()
-    views = serializers.SerializerMethodField()  # Phase 2 fills these two
+    views = serializers.IntegerField(source="view_count")
     enquiry_rate = serializers.SerializerMethodField()
 
     def get_training(self, row):
-        return {
-            "id": row["training_id"],
-            "slug": row["training__slug"],
-            "title": row["training__title"],
-        }
+        return {"id": row.pk, "slug": row.slug, "title": row.title}
 
     def get_conversion_rate(self, row):
-        return percent(row["converted"], row["enquiries"])
-
-    def get_views(self, row):
-        return None
+        return percent(row.converted_count, row.enquiry_count)
 
     def get_enquiry_rate(self, row):
-        return None
+        return percent(row.enquiry_count, row.view_count)
+
+
+class TrainingViewSerializer(serializers.Serializer):
+    training = serializers.SlugRelatedField(
+        slug_field="slug",
+        write_only=True,
+        queryset=Training.objects.filter(
+            status=TrainingStatus.APPROVED, institute__status=InstituteStatus.APPROVED
+        ),
+    )
+    counted = serializers.BooleanField(read_only=True)
+
+    def create(self, validated_data):
+        request = self.context["request"]
+        counted = services.record_view(
+            validated_data["training"],
+            ip=BaseThrottle().get_ident(request),
+            user_agent=request.META.get("HTTP_USER_AGENT", ""),
+        )
+
+        return {"counted": counted}

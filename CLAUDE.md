@@ -16,8 +16,8 @@ an account. The frontend is a separate Next.js project.
   trainings (`training`) were built from: the
   sixteen decisions, a comparison with the UI, milestones C0 to C6, snippets; mirrored in Notion. A record of the plan,
   like the one above: where they differ, the code wins.
-- `docs/analytics-checklist.md` - the work list for `analytics`: the reports and the enquiry trend's date filter (Phase 1,
-  built) and page views (Phase 2, not built); the decisions of 2026-12-02, the API contract for the frontend, milestones R0 to
+- `docs/analytics-checklist.md` - the work list for `analytics`: the reports and the enquiry trend's date filter (Phase 1)
+  and page views (Phase 2), both built; the decisions of 2026-12-02, the API contract for the frontend, milestones R0 to
   R5 and V1 to V4, snippets; mirrored in Notion. A record of the plan, like the ones above: where they differ, the code wins.
 - `design/*.html` - three UI prototypes (Training Hub, Institute Portal, Admin Console). Each is a
   bundled single file: the screens live in a base64/gzip `__bundler/template` + `__bundler/manifest`
@@ -78,8 +78,10 @@ or an open question gets answered. Rules:
   `?interval=day|week` (default `day`, `week` for 90 days); the cards, the breakdowns and the tables are all-time. "This week" is
   the rolling last 7 days against the 7 before. The conversion rate is a snapshot (enquiries currently `CONVERTED`: there is no
   status history). Admin reports need `users.manage_enquiries`; the portal's are for institute members and see only their own
-  institute. Not built: enquiries by location, the Users/Visitors section, "interested users", "Avg per live training" (static in
-  the frontend), page views (planned).
+  institute. Page views (built 2026-12-03): the browser calls `POST analytics/views/` when a training page opens, and a visitor
+  counts once a day per training (`TrainingViewDaily`, a count only); they fill the portal's `page_views`, per-training `views`
+  and `enquiry_rate`. Not built: enquiries by location, the Users/Visitors section, "interested users", "Avg per live training"
+  (static in the frontend), "Active visitors".
 - Learner **Applications** (approve/reject/capacity) are phase 2 - keep the schema open to them.
 - Providers are verified **Institutes** only; an Institute has several staff users (owner + staff; the owner
   can invite more) and **several locations** (its offices; a training's venue is separate, see below).
@@ -151,7 +153,7 @@ or an open question gets answered. Rules:
 config/
   settings/__init__.py    `from .base import *` then `from .env import *`
   settings/base.py        shared settings; reads secrets/toggles from os.environ; the CORS allow-list and, with DEBUG off,
-                          the transport-security settings (see Landmines)
+                          the transport-security settings and the proxy count `NUM_PROXIES` (see Landmines)
   settings/env.sample.py  template -> copy to env.py (gitignored): DB, SECRET_KEY (required when DEBUG is off), ALLOWED_HOSTS,
                           allow-all CORS only under DEBUG, JWT key loading
   exception_handlers.py   maps Django ValidationError -> 400, database IntegrityError -> 409 and `TooManyRequests` -> 429
@@ -161,12 +163,12 @@ apps/
                           `api/v1/permissions.DistributedKeyAuthentication`: a signed-in user, an `Origin` in `CORS_ALLOWED_ORIGINS`
                           or a valid `App-Key` header passes, anything else is a 403. `services.is_valid_key` caches a key that exists
                           for 5 minutes and a `post_delete` signal forgets it at once. Required (decided 2026-11-20) on the public
-                          write endpoints only: `POST enquiries/`, `institute/register/` and its `send-otp/` / `verify-otp/`; every
+                          write endpoints only: `POST enquiries/`, `POST analytics/views/`, `institute/register/` and its `send-otp/` / `verify-otp/`; every
                           read, login, the password-reset codes and the invitation accept stay open. Those views set `authentication_classes = []`,
                           so on them a signed-in user gets no pass: the origin or the key decides. Imports no domain app
   api/v1/urls.py          declares every URL prefix: `user/`, `locations/`, `categories/`, `trainings/`, `institutes/`,
                           `enquiries/`, `institute/trainings/`, `institute/enquiries/`, `institute/analytics/`, `institute/`, `admin/`,
-                          `notifications/` (one
+                          `notifications/`, `analytics/` (one
                           include per resource group; `admin/` is one include, of `control_panel`)
   common/                 the one shared app (installed, label `common`): base classes and reference data.
                           `models/`: `base.py` (`BaseModel` created_at/modified_at, `SlugModel`), `location.py`,
@@ -241,15 +243,17 @@ apps/
                           `purge_old`), `emails.py` and `tasks.py` (the email task, `purge_notifications`), management command
                           `purge_notifications`; API `notifications/` (list, `unread-count/`, `{id}/read/`, `read-all/`) for any
                           signed-in user, so it is not in `control_panel`. Imports no domain app
-  analytics/              the enquiry reports. No models yet (page views are planned). `constants.py` (`ReportPeriod`, `TrendInterval`,
-                          the breakdown limits), `services.py` (pure date and percent helpers: `period_range`, `day_bounds`,
-                          `week_windows`, `buckets`, `percent`, `change_percent`; every `today` is injectable for tests),
-                          `selectors.py` (read-only queries that take an `Enquiry` queryset, all rows for the admin and one institute's
-                          for the portal: `enquiry_trend`, `admin_summary`, `breakdown`, `institute_conversion`, `portal_summary`,
-                          `training_table`), `api/v1/` (the shared serializers and the base views `TrendView`, `BreakdownView`,
-                          `PeriodsView`, and the portal API `institute/analytics/`: `summary/`, `trend/`, `trainings/`, `periods/`).
-                          The admin API is in `control_panel` (`admin/reports/`). Reads `enquiries` (and `institutes.permissions`);
-                          only `control_panel` and `apps/api/v1/urls.py` import it
+  analytics/              the enquiry reports and the page-view counter. `models.py` (`TrainingViewDaily`: one row per training per Nepal
+                          day, a count only, unique on training + day), `constants.py` (`ReportPeriod`, `TrendInterval`, the breakdown
+                          limits), `services.py` (pure date and percent helpers: `period_range`, `day_bounds`, `week_windows`,
+                          `buckets`, `percent`, `change_percent`, every `today` injectable for tests; and `record_view`, the only writer
+                          of `TrainingViewDaily`), `selectors.py` (read-only queries that take an `Enquiry` queryset, all rows for the
+                          admin and one institute's for the portal: `enquiry_trend`, `admin_summary`, `breakdown`,
+                          `institute_conversion`, `portal_summary`, `training_table` and `total_page_views`, which read the views too),
+                          `api/v1/` (the shared serializers and the base views `TrendView`, `BreakdownView`, `PeriodsView`; the portal
+                          API `institute/analytics/`: `summary/`, `trend/`, `trainings/`, `periods/`; and the public beacon
+                          `POST analytics/views/`). The admin API is in `control_panel` (`admin/reports/`). Reads `enquiries` and
+                          `training` (and `institutes.permissions`); only `control_panel` and `apps/api/v1/urls.py` import it
   control_panel/          the one home of the admin API, served under `admin/`. No models. `api/v1/` is flat for now: one
                           `serializers.py`, `views.py`, `urls.py`, `filters.py` and `selectors.py` (read-only queries that join several apps, today the institute activity timeline; split them per resource if they
                           grow). Groups: `users/admins/` (`users.manage_admins`; Super Admin only, no DELETE),
@@ -277,8 +281,7 @@ graphify-out/             the generated knowledge graph (graph.json, GRAPH_REPOR
 ```
 
 Planned apps (not created yet): later `applications`,
-`learners`, `reviews`. Planned in `analytics`: page views (a `TrainingViewDaily` table, a browser beacon that needs the app key and counts a
-visitor once a day, then the portal's `page_views`, per-training `views` and `enquiry_rate`; `docs/analytics-checklist.md`, Phase 2). Planned in `users`: a password-reset endpoint that consumes a verified `OTPPurpose.PASSWORD_RESET`
+`learners`, `reviews`. Planned in `users`: a password-reset endpoint that consumes a verified `OTPPurpose.PASSWORD_RESET`
 code (send and verify exist; nothing sets the new password yet), and forcing a new admin to change the initial password
 (`must_change_password`). Planned in `training`: a status log of its own, so training approvals and rejections join the institute activity timeline.
 Planned in `notification`: a link per event in the email (needs the frontend routes) and email for the other admin events (a registry entry each).
@@ -305,7 +308,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 | dev server | `python manage.py runserver` |
 | list URLs and their views | `DEBUG=true python manage.py show_urls` (django-extensions: `DEBUG` must be in the process environment, because `settings/__init__.py` imports `base` before `env.py` can set it; filter with `grep institute/trainings`) |
 | task worker | `python manage.py qcluster` (needs Redis); without it, staff invitation emails, one-time-code emails, notification emails and search-vector refreshes (institute rename, category rename or move) stay queued; it does not reload code, so restart it after changing a task or a service it calls |
-| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
+| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts, the page-view beacon); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
 | lint / typecheck | unverified - pylint is in dev.txt but there is no config |
 | query the knowledge graph | `graphify query "<symbol or phrase>"`, `graphify explain "<name>"`, `graphify path "<A>" "<B>" --undirected`. `query` matches keywords ("which tests cover X" also hits anything named `cover`), so name the symbol; `path` is directed by default and finds nothing for most pairs without `--undirected` |
 | refresh the knowledge graph | `graphify update .` after code changes (code only, no LLM, no API key). After a docs change run `/graphify --update` in Claude Code. For a full rebuild first delete `graph.json`, `graph.html`, `GRAPH_REPORT.md` and `manifest.json` in `graphify-out/` (keep `cache/`, so unchanged docs are not read again), then run `/graphify .`; otherwise the shrink guard refuses to write a smaller graph. graphify is installed on the machine (`uv tool`), it is not in `requirements/` |
@@ -358,7 +361,8 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   with no rate there makes every request to that view a 500 (`ImproperlyConfigured`). The OTP views use
   `IdentityScopedRateThrottle` (scopes `otp`, `register_otp`, `register_otp_verify`). The public enquiry form uses the plain
   scoped throttle (`enquiry`, per client IP) and the service adds a per-phone allowance. The notification inbox uses the plain
-  scoped throttle too (`notifications`, 120/min, because the frontend polls the unread count).
+  scoped throttle too (`notifications`, 120/min, because the frontend polls the unread count). The page-view beacon uses it
+  as well (`training_view`, 120/hour per client IP; the once-a-day deduplication is in `analytics.services.record_view`).
 - `notification` sits below the domain apps: `users`, `institutes`, `training` and `enquiries` import
   `apps.notification.services`, never the reverse. The caller resolves the recipients (`users.services.admins_with_permission`,
   `institutes.services.staff_users`) and passes them to `notify()`; call it from a service, inside the transaction that
@@ -383,6 +387,15 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   only in `env.py` (`CORS_ALLOW_ALL_ORIGINS = DEBUG` in `env.sample.py`). An `env.py` copied before 2026-11-20 still has
   `CORS_ORIGIN_ALLOW_ALL = True`, `ALLOWED_HOSTS = ["*"]`, an insecure `SECRET_KEY` fallback and a one-day access token
   whatever `DEBUG` says: copy those lines from the current `env.sample.py` before deploying.
+- **`NUM_PROXIES` must equal the number of reverse proxies in front of Django.** `base.py` reads it from the environment (default
+  `0`) into `REST_FRAMEWORK["NUM_PROXIES"]`, and DRF's `get_ident` uses it to pick the client address that every IP-keyed throttle
+  (for example `enquiry`, `training_view`) and the page-view deduplication (`analytics.services.record_view`) use. `0` ignores
+  `X-Forwarded-For` and uses `REMOTE_ADDR` (right for `runserver`); `N` takes the Nth address from the right of the header: `1`
+  behind one nginx or load balancer, `2` behind a CDN plus nginx. Too high lets a visitor fake the header (a fresh throttle bucket
+  and a new "visitor" per request); too low, or the default `0` behind a proxy, makes every visitor share the proxy's address, so the
+  throttles hit everyone together. Check it by sending `X-Forwarded-For: 9.9.9.9` through the real chain: Django should receive
+  `9.9.9.9, <your IP>`. In tests use `override_settings(REST_FRAMEWORK={**settings.REST_FRAMEWORK, "NUM_PROXIES": n})`: DRF
+  reloads its own settings when that setting changes.
 - **`config/settings/env.py` is gitignored.** A fresh clone won't boot until `env.sample.py` is copied
   to `env.py` and filled in. `DEBUG` is read from the environment in `base.py`, so it must be set before
   `base.py` is imported (`env.py` does this with `os.environ.setdefault`), otherwise debug toolbar is
@@ -504,9 +517,21 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 - **The profile's `permissions` list is only the explicit grants** (`ProfileSerializer.get_permissions`). The Super Admin passes
   `has_perm` through `is_superuser`, so its list can be empty: a frontend that hides a report by that list must treat `SUPER_ADMIN` as
   having every permission.
+- **Page views are written only through `analytics.services.record_view`.** It counts a visitor once per training per Nepal day:
+  `cache.add` of a Redis key (`analytics_view_<training id>_<sha256 of SECRET_KEY, the day, the address and the user agent>`, 24 hours)
+  decides, so the visitor is never stored, and the count is added to the day's `TrainingViewDaily` row with an atomic `F()` update (an
+  `IntegrityError` on the first create means another request made the row first, so it adds to that row instead). The address is the
+  one DRF's throttles use, so it depends on `NUM_PROXIES`. If Redis is down the beacon fails with a 500 (it fails closed, like the
+  enquiry limits). Changing `SECRET_KEY` only restarts that day's deduplication, and a direct `TrainingViewDaily` write skips it. The
+  browser must call the beacon, not the Next.js server: from the server every visitor would share one address and one user agent.
+- **`training_table` starts from the institute's trainings, not from its enquiries.** A row is a `Training` carrying `enquiry_count`,
+  `converted_count` and `view_count` (one correlated subquery each, so no query per row) and `PortalTrainingRowSerializer` reads those
+  attributes; a training with neither an enquiry nor a view is left out. `views` is a number (`0` when none), `enquiry_rate` is
+  enquiries over views and `null` when there are no views, and `page_views` counts only the `APPROVED` trainings of the institute.
 - **Tests for reports:** `created_at` is `auto_now_add`, so tests move it with `QuerySet.update()`
-  (`apps/analytics/tests/helpers.make_enquiry_days_ago`); the query-count tests warm the user's permission cache first, because it
-  loads once per user object.
+  (`apps/analytics/tests/helpers.make_enquiry_days_ago`); `make_views` writes a view row directly. The query-count tests warm the
+  user's permission cache first, because it loads once per user object. The beacon tests clear `analytics_view_*` with
+  `cache.delete_pattern` (never `cache.clear()`) and call `reset_throttles()`.
 - `validate_attachment` reads `settings.ATTACHMENT_MAX_UPLOAD_SIZE`, which is not defined yet; image
   uploads raise `AttributeError` until it is added to `base.py`.
 
@@ -520,7 +545,8 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 - Who edits Nepal locations at runtime (today only `load_locations` writes them; the admin site is read-only).
 - Whether "Instructor name" search is needed.
 - Whether the contact person's name and the CEO profile stay public, whether `registration_number` must be unique, and
-  whether the relevance sort ranks featured trainings first and uses view counts (the featured flag exists, view counts do not).
+  whether the relevance sort ranks featured trainings first and uses view counts (the featured flag and the view counts exist; no
+  ordering uses them yet).
 
 ## Verification
 

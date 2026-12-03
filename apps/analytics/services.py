@@ -1,8 +1,16 @@
+import hashlib
 from datetime import datetime, time, timedelta
 
+from django.conf import settings
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.analytics.constants import WEEK_DAYS, ReportPeriod, TrendInterval
+from apps.analytics.models import TrainingViewDaily
+
+VIEW_DEDUPE_SECONDS = 24 * 60 * 60
 
 
 def period_range(period, today=None):
@@ -58,3 +66,23 @@ def percent(part, whole):
 def change_percent(current, previous):
     """How far `current` moved from `previous`; None when previous is 0 (the card shows "-")."""
     return round((current - previous) / previous * 100, 1) if previous else None
+
+
+def record_view(training, *, ip, user_agent, today=None):
+    """Count one page view unless this visitor already counted this training today. The visitor is
+    never stored: the Redis key holds a salted hash, and the salt changes every day."""
+
+    today = today or timezone.localdate()
+    seed = f"{settings.SECRET_KEY}:{today.isoformat()}:{ip}:{user_agent}"
+    key = f"analytics_view_{training.pk}_{hashlib.sha256(seed.encode()).hexdigest()}"
+
+    if not cache.add(key, 1, timeout=VIEW_DEDUPE_SECONDS):
+        return False
+    rows = TrainingViewDaily.objects.filter(training=training, day=today)
+    if not rows.update(views=F("views") + 1):
+        try:
+            with transaction.atomic():
+                TrainingViewDaily.objects.create(training=training, day=today, views=1)
+        except IntegrityError:
+            rows.update(views=F("views") + 1)
+    return True

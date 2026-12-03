@@ -33,5 +33,5 @@ class TrendInterval:
 
 WEEK_DAYS = 7
 BREAKDOWNS = ("training", "institute", "category")
-BREAKDOWN_DEFAULT_LIMIT = 8
+BREAKDOWN_DEFAULT_LIMIT = 10
 BREAKDOWN_MAX_LIMIT = 50

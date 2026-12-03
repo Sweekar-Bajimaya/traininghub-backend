@@ -29,6 +29,13 @@ DEBUG = os.environ.get("DEBUG", "False").lower() in ("true", "1", "yes")
 # database, so a few settings below stand down for it.
 TESTING = "test" in sys.argv
 
+# How many reverse proxies (nginx, a load balancer, a CDN) sit between the internet and Django and
+# append to X-Forwarded-For. DRF uses it to find the real client IP for the throttles and the page-view
+# deduplication. 0 means none (runserver): use REMOTE_ADDR and ignore the header, which a visitor can
+# fake. Behind a proxy set the real number: too high lets the header be faked, too low makes every
+# visitor share the proxy's address.
+NUM_PROXIES = int(os.environ.get("NUM_PROXIES", "0"))
+
 
 def env_flag(name, default):
     value = os.environ.get(name)
@@ -198,7 +205,9 @@ REST_FRAMEWORK = {
         "register_otp_verify": "30/hour",
         "invitation_accept": "10/hour",
         "notifications": "120/min",
+        "training_view": "120/hour",
     },
+    "NUM_PROXIES": NUM_PROXIES,
 }
 
 LOGIN_URL = "rest_framework:login"
