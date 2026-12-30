@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVectorField
@@ -66,6 +67,14 @@ class Training(BaseModel, SlugModel):
     review_feedback = models.TextField(blank=True)
     published_at = models.DateTimeField(null=True, blank=True)  # first approval
     is_featured = models.BooleanField(default=False)
+    # the admin who added it on the institute's behalf; null = the institute added it
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
     search_vector = SearchVectorField(null=True, editable=False)
 
     class Meta:
@@ -131,9 +140,7 @@ class TrainingDetail(BaseModel):
     eligibility = models.TextField(blank=True)
     certification = models.CharField(max_length=255, blank=True)
     skills = ArrayField(models.CharField(max_length=60), blank=True, default=list)
-    target_audience = ArrayField(
-        models.CharField(max_length=300), default=list
-    )
+    target_audience = ArrayField(models.CharField(max_length=300), default=list)
 
     class Meta:
         constraints = [
@@ -209,7 +216,11 @@ class TrainingLocation(BaseModel):
         Training, on_delete=models.CASCADE, related_name="venue"
     )
     location = models.ForeignKey(
-        "common.Location", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+        "common.Location",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
     )
     address = models.CharField(max_length=255)
     map_url = models.URLField(blank=True)

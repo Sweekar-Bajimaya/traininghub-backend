@@ -472,8 +472,8 @@ class AdminInstitutesApiTests(TempMediaMixin, APITestCase):
             (InstituteStatus.PENDING, ["approve", "reject", "request_info"]),
             (InstituteStatus.APPROVED, ["suspend"]),
             (InstituteStatus.SUSPENDED, ["reinstate"]),
-            (InstituteStatus.REJECTED, []),
-            (InstituteStatus.INFO_REQUESTED, []),
+            (InstituteStatus.REJECTED, ["resubmit"]),
+            (InstituteStatus.INFO_REQUESTED, ["resubmit"]),
         )
         for status, expected in cases:
             with self.subTest(status=status):

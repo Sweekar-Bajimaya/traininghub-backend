@@ -17,11 +17,14 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.decorators import action
 from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.generics import (
+    CreateAPIView,
     GenericAPIView,
     ListAPIView,
     RetrieveAPIView,
+    UpdateAPIView,
     get_object_or_404,
 )
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -30,9 +33,11 @@ from apps.analytics.api.v1 import views as analytics_views
 from apps.common.models.category import Category
 from apps.common.viewsets import (
     CreateListRetrieveUpdateViewSet,
+    CreateListUpdateDestroyViewSet,
     ListViewSet,
     ReadOnlyViewSet,
 )
+from apps.control_panel import services
 from apps.control_panel.api.v1 import selectors
 from apps.control_panel.api.v1.filters import (
     AdminCategoryFilter,
@@ -44,13 +49,19 @@ from apps.control_panel.api.v1.serializers import (
     AdminCategorySerializer,
     AdminDashboardSummarySerializer,
     AdminDocumentSerializer,
+    AdminDocumentUploadSerializer,
     AdminEnquiryListSerializer,
+    AdminGalleryImageSerializer,
     AdminInstituteConversionSerializer,
+    AdminInstituteEditSerializer,
+    AdminInstituteImagesSerializer,
     AdminInstituteListSerializer,
     AdminInstituteSerializer,
     AdminReportSummarySerializer,
     AdminReviewQueueSerializer,
     AdminSerializer,
+    AdminTrainingContentSerializer,
+    AdminTrainingCoverSerializer,
     AdminTrainingFeaturedSerializer,
     AdminTrainingListSerializer,
     AdminTrainingSerializer,
@@ -61,11 +72,13 @@ from apps.control_panel.api.v1.serializers import (
 from apps.enquiries import services as enquiry_services
 from apps.enquiries.models import Enquiry
 from apps.institutes import services as institute_services
+from apps.institutes.api.v1.serializers import GalleryReorderSerializer
 from apps.institutes.api.v1.views import private_file_response
 from apps.institutes.constants import DocumentStatus, InstituteStatus, MemberRole
 from apps.institutes.models import (
     Institute,
     InstituteDocument,
+    InstituteGalleryImage,
     InstituteLocation,
     InstituteMember,
 )
@@ -260,7 +273,8 @@ class StableOrderingFilter(OrderingFilter):
 class AdminInstituteViewSet(ReadOnlyViewSet):
     """List: ?status=PENDING,INFO_REQUESTED (the Pending tab), ?type=, ?search=, ?ordering=.
     Tab counts: GET summary/. Review history: GET {slug}/activity/.
-    Default order: waiting for review first, then newest."""
+    Default order: waiting for review first, then newest.
+    PATCH {slug}/ edits the institute on its behalf, PATCH {slug}/images/ its images."""
 
     permission_classes = [HasPlatformPermission]
     required_permission = "users.manage_institutes"
@@ -304,7 +318,16 @@ class AdminInstituteViewSet(ReadOnlyViewSet):
         return (
             queryset.select_related("contact", "ceo")
             .prefetch_related(
-                "documents",
+                Prefetch(
+                    "documents",
+                    queryset=InstituteDocument.objects.select_related(
+                        "uploaded_by"
+                    ).order_by("pk"),
+                ),
+                Prefetch(
+                    "gallery",
+                    queryset=InstituteGalleryImage.objects.order_by("position", "pk"),
+                ),
                 "social_links",
                 Prefetch("locations", queryset=_locations_queryset()),
                 _owner_prefetch(),
@@ -360,11 +383,40 @@ class AdminInstituteViewSet(ReadOnlyViewSet):
             serializer = ReasonSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
             kwargs["reason"] = serializer.validated_data["reason"]
-        institute = service(self.get_object(), by=request.user, **kwargs)
+        return self._respond(service(self.get_object(), by=request.user, **kwargs))
+
+    def _respond(self, institute):
         # re-read through the viewset queryset so documents and owner are prefetched
         return Response(
-            self.get_serializer(self.get_queryset().get(pk=institute.pk)).data
+            AdminInstituteSerializer(
+                self.get_queryset().get(pk=institute.pk),
+                context=self.get_serializer_context(),
+            ).data
         )
+
+    def _edit(self, request, serializer_class):
+        serializer = serializer_class(
+            self.get_object(),
+            data=request.data,
+            partial=True,
+            context=self.get_serializer_context(),
+        )
+        serializer.is_valid(raise_exception=True)
+        return self._respond(serializer.save())
+
+    def partial_update(self, request, *args, **kwargs):
+        return self._edit(request, AdminInstituteEditSerializer)
+
+    @action(
+        detail=True, methods=["patch"], parser_classes=[MultiPartParser, FormParser]
+    )
+    def images(self, request, *args, **kwargs):
+        return self._edit(request, AdminInstituteImagesSerializer)
+
+    @action(detail=True, methods=["post"])
+    def resubmit(self, request, *args, **kwargs):
+        """INFO_REQUESTED or REJECTED back to PENDING, after an admin fixed the details."""
+        return self._review(request, institute_services.resubmit, with_reason=False)
 
     @action(detail=True, methods=["post"])
     def approve(self, request, *args, **kwargs):
@@ -386,6 +438,63 @@ class AdminInstituteViewSet(ReadOnlyViewSet):
     def reinstate(self, request, *args, **kwargs):
         """Lift a suspension: SUSPENDED back to APPROVED."""
         return self._review(request, institute_services.reinstate, with_reason=False)
+
+
+class InstituteChildMixin:
+    """For the rows of one institute, named by `institute_slug` in the URL."""
+
+    permission_classes = [HasPlatformPermission]
+    required_permission = "users.manage_institutes"
+
+    def get_institute(self):
+        return get_object_or_404(Institute, slug=self.kwargs["institute_slug"])
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return queryset.none()
+        return queryset.filter(
+            institute__slug=self.kwargs["institute_slug"]
+        ).select_related("institute")
+
+    def perform_create(self, serializer):
+        serializer.save(institute=self.get_institute())
+
+
+class AdminDocumentCreateView(InstituteChildMixin, CreateAPIView):
+    """POST multipart `name`, `file`: upload for the institute. VERIFIED at once."""
+
+    serializer_class = AdminDocumentUploadSerializer
+    parser_classes = [MultiPartParser, FormParser]
+    queryset = InstituteDocument.objects.all()
+
+
+class AdminDocumentReplaceView(InstituteChildMixin, UpdateAPIView):
+    """PATCH multipart `file`: replace a rejected document. VERIFIED at once."""
+
+    serializer_class = AdminDocumentUploadSerializer
+    parser_classes = [MultiPartParser, FormParser]
+    http_method_names = ["patch", "head", "options"]
+    queryset = InstituteDocument.objects.all()
+
+
+class AdminGalleryViewSet(InstituteChildMixin, CreateListUpdateDestroyViewSet):
+    serializer_class = AdminGalleryImageSerializer
+    lookup_value_regex = r"[0-9]+"
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+    queryset = InstituteGalleryImage.objects.order_by("position", "pk")
+
+    def perform_destroy(self, instance):
+        services.delete_gallery_image(instance, by=self.request.user)
+
+    @action(detail=False, methods=["post"])
+    def reorder(self, request, *args, **kwargs):
+        serializer = GalleryReorderSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        services.reorder_gallery(
+            self.get_institute(), serializer.validated_data["ids"], by=request.user
+        )
+        return Response(self.get_serializer(self.get_queryset(), many=True).data)
 
 
 class AdminDocumentView(GenericAPIView):
@@ -427,7 +536,9 @@ class AdminDocumentDownloadView(APIView):
 
 # trainings
 class AdminTrainingViewSet(ReadOnlyViewSet):
-    """Review queue: ?status=SUBMITTED. The only edit is PATCH {"is_featured": true|false}."""
+    """Review queue: ?status=SUBMITTED. PATCH takes only {"is_featured": true|false}. On an
+    institute's behalf: POST adds a draft, {slug}/content/ reads and edits it, {slug}/cover/ sets
+    its image, {slug}/publish/ puts an admin's draft live, {slug}/submit/ sends any other to review."""
 
     permission_classes = [HasPlatformPermission]
     required_permission = "users.manage_trainings"
@@ -439,7 +550,7 @@ class AdminTrainingViewSet(ReadOnlyViewSet):
     search_fields = ("title", "institute__name")
     queryset = (
         Training.objects.select_related(
-            "institute", "category__parent", "venue__location"
+            "institute", "category__parent", "venue__location", "created_by"
         )
         .annotate(enquiries_count=_enquiries_of_training())
         .order_by("-created_at", "-pk")
@@ -452,6 +563,10 @@ class AdminTrainingViewSet(ReadOnlyViewSet):
             return ReasonSerializer
         if self.action == "partial_update":
             return AdminTrainingFeaturedSerializer
+        if self.action in ("create", "content"):
+            return AdminTrainingContentSerializer
+        if self.action == "cover":
+            return AdminTrainingCoverSerializer
         return AdminTrainingSerializer
 
     def get_queryset(self):
@@ -466,13 +581,46 @@ class AdminTrainingViewSet(ReadOnlyViewSet):
             serializer = ReasonSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
             kwargs["reason"] = serializer.validated_data["reason"]
-        training = service(self.get_object(), by=request.user, **kwargs)
+        return self._respond(service(self.get_object(), by=request.user, **kwargs))
+
+    def _respond(self, training, status=200):
         return Response(
             AdminTrainingSerializer(
                 self.get_queryset().get(pk=training.pk),
                 context=self.get_serializer_context(),
-            ).data
+            ).data,
+            status=status,
         )
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._respond(serializer.save(), status=201)
+
+    @action(detail=True, methods=["get", "patch"])
+    def content(self, request, *args, **kwargs):
+        """The training in the shape of the form: GET fills it, PATCH saves it. An approved
+        training goes back to review; one that waits for review stays there."""
+        training = self.get_object()
+        if request.method == "GET":
+            return Response(self.get_serializer(training).data)
+        serializer = self.get_serializer(training, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        return self._respond(serializer.save())
+
+    @action(detail=True, methods=["post"], parser_classes=[MultiPartParser, FormParser])
+    def cover(self, request, *args, **kwargs):
+        serializer = self.get_serializer(self.get_object(), data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._respond(serializer.save())
+
+    @action(detail=True, methods=["post"])
+    def publish(self, request, *args, **kwargs):
+        return self._review(request, services.publish_training, with_reason=False)
+
+    @action(detail=True, methods=["post"])
+    def submit(self, request, *args, **kwargs):
+        return self._review(request, services.submit_training, with_reason=False)
 
     def partial_update(self, request, *args, **kwargs):
         """PATCH {"is_featured": true|false}: feature or un-feature an approved training."""

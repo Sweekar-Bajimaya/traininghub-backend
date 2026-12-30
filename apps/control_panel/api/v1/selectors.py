@@ -1,5 +1,4 @@
 from django.db.models import (
-    Q,
     Count,
     DateTimeField,
     F,
@@ -7,6 +6,7 @@ from django.db.models import (
     IntegerField,
     Max,
     OuterRef,
+    Q,
     Subquery,
 )
 from django.db.models.functions import Coalesce
@@ -41,8 +41,8 @@ def _event(type_, title, body, at, *, by=None, **extra):
 
 def institute_activity(institute):
     """The review page timeline, newest first: when the institute registered, every status change
-    (who, why), and each training it submitted. Training approvals and rejections will join once
-    trainings keep a status log of their own.
+    (who, why), everything an admin did on its behalf, and each training it submitted. Training
+    approvals and rejections will join once trainings keep a status log of their own.
 
     History starts when the log table was added: an institute whose status changed before that
     has no log rows (and no backfill), so its timeline starts at REGISTERED."""
@@ -85,7 +85,18 @@ def institute_activity(institute):
                 reason=log.reason,
             )
         )
-
+    admin_logs = institute.admin_logs.select_related("by").order_by("created_at", "pk")
+    for log in admin_logs:
+        by = (log.by.full_name or log.by.email) if log.by_id else None
+        events.append(
+            _event(
+                "ADMIN_ACTION",
+                log.get_action_display(),
+                " \u00b7 ".join(filter(None, [log.detail, f"By {by}" if by else ""])),
+                log.created_at,
+                by=by,
+            )
+        )
     trainings = (
         Training.objects.filter(institute=institute)
         .exclude(status=TrainingStatus.DRAFT)

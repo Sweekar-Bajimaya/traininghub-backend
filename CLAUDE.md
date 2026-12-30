@@ -66,7 +66,8 @@ or an open question gets answered. Rules:
   rejected document, a training submitted / approved / rejected / sent back for changes, a new enquiry or interest, an
   enquiry set to `CONVERTED` (the other staff, not the person who changed it) and per-training milestones (10 / 25 / 50 / 100
   enquiries, the same counts of interests, 50% / 100% of `seats` converted; each fires once, only the highest newly
-  crossed). Admins are told of an institute registering or resubmitting, a training submitted or resubmitted and a
+  crossed), and an admin acting on its behalf (profile edited, at most one message a day; document uploaded; training added; training
+  edited). Admins are told of an institute registering or resubmitting, a training submitted or resubmitted and a
   re-uploaded rejected document; a new admin gets a note, in-app and by email, to change the initial password (nothing forces it yet; the email
   never holds the password, the Super Admin hands it over separately). A row is
   plain text (`title`, `body`) plus a JSON `payload`, one per recipient; the frontend polls `GET notifications/unread-count/`
@@ -88,6 +89,13 @@ or an open question gets answered. Rules:
   again (`RE_UPLOADED`), and the `SUBMITTED` trainings (new, resubmitted after changes were requested, or a live training that was
   edited). An `INFO_REQUESTED` institute is not in it: it waits for the owner. Institute items need `users.manage_institutes` and
   trainings `users.manage_trainings`. The admin notifications stay the event feed ("Recent activity"); they are not the queue.
+- Admins act on behalf of an institute (`apps/control_panel/services.py`, built 2026-12-30): they edit its whole profile (not the owner's
+  login email), upload or replace documents, and add, edit and submit trainings. Each wrapper calls the same service the portal uses, writes an
+  `InstituteAdminLog` row (append only: action, detail, who) and notifies the institute's staff. A document an admin uploads is `VERIFIED` at
+  once. A training an admin adds is a `DRAFT` that `publish/` puts live without a review, once only: any later edit of a live training goes
+  back to `SUBMITTED`, and an institute's own draft is always reviewed. An admin may also edit a `SUBMITTED` training (it stays in the
+  queue). `InstituteDocument.uploaded_by` and `Training.created_by` name the admin; null means the institute did it. `resubmit/` moves an
+  `INFO_REQUESTED` or `REJECTED` institute back to `PENDING` without telling the admins.
 - Learner **Applications** (approve/reject/capacity) are phase 2 - keep the schema open to them.
 - Providers are verified **Institutes** only; an Institute has several staff users (owner + staff; the owner
   can invite more) and **several locations** (its offices; a training's venue is separate, see below).
@@ -124,7 +132,7 @@ or an open question gets answered. Rules:
   (`REJECTED` → `PENDING`). Only `APPROVED` institutes are visible publicly. Registration is JSON only (institute with its
   registration number and a unique nine-digit PAN/VAT number, owner with a verified email, contact person, at least one
   location); the owner then logs in (even while `PENDING`) and
-  uploads verification documents. Approval needs at least one active location and one document. A suspended institute's staff keep their accounts. Every status change (the admin actions and the owner's resubmit) writes an `InstituteStatusLog` row through `services._transition`; `GET admin/institutes/{slug}/activity/` turns that log, the registration date and the non-draft trainings into the review page's timeline.
+  uploads verification documents. Approval needs at least one active location and one document. A suspended institute's staff keep their accounts. Every status change (the admin actions and the owner's resubmit) writes an `InstituteStatusLog` row through `services._transition`; `GET admin/institutes/{slug}/activity/` turns that log, `InstituteAdminLog`, the registration date and the non-draft trainings into the review page's timeline.
 - Verification documents: one row per name per institute (`Lower(name)` is unique in the database). `POST institute/documents/`
   only adds (a name the institute already has is a 400, in any status). A rejected document is uploaded again with
   `PATCH institute/documents/{id}/` (only `file`; same id, status `RE_UPLOADED`, the rejected file deleted after commit);
@@ -223,7 +231,7 @@ apps/
                           and admin training details (read-only). A child of `training`: `faq.models` imports `training.models`,
                           and `training` imports `faq.services` and `faq.api.v1.serializers`, so `faq` must never import
                           `training.services` or the training serializers (a cycle). FAQs do not feed the search vector
-  institutes/             Institute, members, invitations, documents, locations, gallery, contact, CEO, social links, `InstituteStatusLog` (one row per status change); `services.py` (status
+  institutes/             Institute, members, invitations, documents, locations, gallery, contact, CEO, social links, `InstituteStatusLog` (one row per status change), `InstituteAdminLog` (one row per thing an admin did on its behalf); `services.py` (status
                           workflow, registration, locations, documents, gallery, staff invitations), `tasks.py`
                           (invitation email), private `storage.py`; APIs: public `institutes/`, portal `institute/`
                           (register, `register/send-otp/`, `register/verify-otp/`, profile, cover-image, contact, ceo,
@@ -260,12 +268,15 @@ apps/
                           API `institute/analytics/`: `summary/`, `trend/`, `trainings/`, `periods/`; and the public beacon
                           `POST analytics/views/`). The admin API is in `control_panel` (`admin/reports/`). Reads `enquiries` and
                           `training` (and `institutes.permissions`); only `control_panel` and `apps/api/v1/urls.py` import it
-  control_panel/          the one home of the admin API, served under `admin/`. No models. `api/v1/` is flat for now: one
+  control_panel/          the one home of the admin API, served under `admin/`. No models. `services.py` holds only what an admin does on an
+                          institute's behalf (each wraps the owning app's service, logs it and notifies the staff). `api/v1/` is flat for now: one
                           `serializers.py`, `views.py`, `urls.py`, `filters.py` and `selectors.py` (read-only queries that join several apps, today the institute activity timeline and the review queue, plus `pending_documents_count`, a subquery the institutes list and the queue share; split them per resource if they
                           grow). Groups: `users/admins/` (`users.manage_admins`; Super Admin only, no DELETE),
                           `categories/` (`users.manage_categories`, no DELETE), `institutes/` (review actions, document
-                          review and download, `{slug}/activity/`: the review timeline; `users.manage_institutes`), `trainings/` (approve, request-changes,
-                          reject, and `PATCH {slug}/` to feature or un-feature; `users.manage_trainings`), `enquiries/` (list and `summary/` only, read-only, `?period=` keeps the enquiries created in a report period; `users.manage_enquiries`);
+                          review and download, `{slug}/activity/`: the review timeline; on its behalf: `PATCH {slug}/`, `{slug}/images/`,
+                          `{slug}/gallery/`, `{slug}/documents/` (POST), `{slug}/documents/{id}/file/`, `{slug}/resubmit/`; `users.manage_institutes`),
+                          `trainings/` (approve, request-changes, reject, and `PATCH {slug}/` to feature or un-feature; on an institute's behalf:
+                          POST, `{slug}/content/`, `{slug}/cover/`, `{slug}/publish/`, `{slug}/submit/`; `users.manage_trainings`), `enquiries/` (list and `summary/` only, read-only, `?period=` keeps the enquiries created in a report period; `users.manage_enquiries`);
                           `GET admin/` lists the five. Also `reports/` (`summary/`, `trend/`, `breakdown/`, `institutes/`, `periods/`; read-only,
                           from `analytics.selectors`; `users.manage_enquiries`), `dashboard/review-queue/` (the dashboard's "Needs your review" list,
                           from `selectors.review_queue`; institute items need `users.manage_institutes`, trainings `users.manage_trainings`) and
@@ -492,6 +503,8 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   writer, so a status set with `QuerySet.update()` or in the shell leaves no row; changes made before `institutes/0006` (2026-11-04)
   have none either and nothing backfills them. Training approvals and rejections are not in the timeline (trainings keep no status
   log), and a `TRAINING_CREATED` event shows the training's current status, not the one it was created with.
+- **Editing for an institute goes through `control_panel/services.py`, not the owning app's service.** Calling
+  `institutes.services` or `training.services` directly from an admin view works but leaves no `InstituteAdminLog` row and tells nobody.
 - **`Training.is_featured` follows the status only through the services.** `training/services._transition` clears it when a
   training leaves `APPROVED`, and `expire_trainings` clears it on expiry; a status written any other way (shell, `QuerySet.update()`)
   leaves a non-live training featured, and it shows as featured again once approved. Suspending an institute does not clear it (the

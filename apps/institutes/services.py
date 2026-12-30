@@ -72,13 +72,16 @@ def _transition(institute, to, *, reason="", check=None, by=None, only_from=None
         reason=reason.strip(),
         changed_by=by,
     )
-    _notify_status_change(institute, previous, to, reason=reason.strip())
+    _notify_status_change(institute, previous, to, reason=reason.strip(), by=by)
     return institute
 
 
-def _notify_status_change(institute, previous, to, *, reason):
+def _notify_status_change(institute, previous, to, *, reason, by=None):
     """Every status change goes through `_transition`, so this is the one place that tells people."""
     if to == InstituteStatus.PENDING:
+        if by is not None and by.is_platform_admin:
+            return  # an admin moved it back: the owner answered nothing
+
         # the owner answered an info request, or re-applied after a rejection: admins look again
         action = (
             "re-applied"
@@ -328,10 +331,11 @@ def deactivate_location(location):
 
 # documents and gallery
 @transaction.atomic
-def add_document(institute, *, name, file):
+def add_document(institute, *, name, file, uploaded_by=None):
     """Upload a new verification document. An institute has one row per document name (any case),
     so a name it already used is refused; a rejected document is uploaded again with
-    `reupload_document`."""
+    `reupload_document`. `uploaded_by` is set only when an admin uploads for the institute: the
+    document is then VERIFIED at once."""
     name = name.strip()
     # one upload per institute at a time, so two requests cannot both find "no such name"
     Institute.objects.select_for_update().get(pk=institute.pk)
@@ -344,22 +348,37 @@ def add_document(institute, *, name, file):
                 "upload the file again to that document instead of adding a new one."
             }
         )
-    return InstituteDocument.objects.create(institute=institute, name=name, file=file)
+    return InstituteDocument.objects.create(
+        institute=institute,
+        name=name,
+        file=file,
+        uploaded_by=uploaded_by,
+        status=DocumentStatus.VERIFIED if uploaded_by else DocumentStatus.PENDING,
+    )
 
 
 @transaction.atomic
-def reupload_document(document, *, file):
+def reupload_document(document, *, file, uploaded_by=None):
     """Replace the file of a `REJECTED` document and send it back to review as `RE_UPLOADED`. The
     row, and so its id, stays. Any other status is refused, so a file an admin may be reading, or
-    has verified, is never swapped underneath them."""
+    has verified, is never swapped underneath them. With `uploaded_by` (an admin, for the
+    institute) it becomes VERIFIED and no reviewer is told."""
     document = InstituteDocument.objects.select_for_update().get(pk=document.pk)
     if document.status != DocumentStatus.REJECTED:
         raise ValidationError("Only a rejected document can be uploaded again.")
     old_name, storage = document.file.name, document.file.storage
     document.file = file
-    document.status = DocumentStatus.RE_UPLOADED
-    document.save(update_fields=["file", "status", "modified_at"])
+    document.uploaded_by = uploaded_by
+    if uploaded_by:
+        document.status, document.reason = DocumentStatus.VERIFIED, ""
+    else:
+        document.status = DocumentStatus.RE_UPLOADED
+    document.save(
+        update_fields=["file", "status", "reason", "uploaded_by", "modified_at"]
+    )
     transaction.on_commit(lambda: storage.delete(old_name))
+    if uploaded_by:
+        return document
     institute = document.institute  # new from here
     notification_services.notify(
         EventType.ADMIN_DOCUMENT_REUPLOADED,

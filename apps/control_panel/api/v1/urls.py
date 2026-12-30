@@ -10,6 +10,11 @@ router.register("users/admins", views.AdminViewSet, basename="admin-user")
 router.register("categories", views.AdminCategoryViewSet, basename="admin-category")
 router.register("institutes", views.AdminInstituteViewSet, basename="admin-institute")
 router.register("trainings", views.AdminTrainingViewSet, basename="admin-training")
+router.register(
+    r"institutes/(?P<institute_slug>[-a-zA-Z0-9_]+)/gallery",
+    views.AdminGalleryViewSet,
+    basename="admin-gallery",
+)
 router.register("enquiries", views.AdminEnquiryViewSet, basename="admin-enquiry")
 
 urlpatterns = [
@@ -22,6 +27,16 @@ urlpatterns = [
         "dashboard/review-queue/",
         views.AdminReviewQueueView.as_view(),
         name="admin-dashboard-review-queue",
+    ),
+    path(
+        "institutes/<slug:institute_slug>/documents/",
+        views.AdminDocumentCreateView.as_view(),
+        name="admin-document-create",
+    ),
+    path(
+        "institutes/<slug:institute_slug>/documents/<int:pk>/file/",
+        views.AdminDocumentReplaceView.as_view(),
+        name="admin-document-replace",
     ),
     path(
         "institutes/<slug:institute_slug>/documents/<int:pk>/",

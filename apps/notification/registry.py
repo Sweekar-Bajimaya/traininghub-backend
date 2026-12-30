@@ -68,6 +68,28 @@ EVENTS = {
         "Changes requested",
         "Admin asked for changes to “{training_title}”: {reason}",
     ),
+    # --- an admin acted on the institute's behalf ---
+    # payload: institute_name, institute_slug
+    EventType.INSTITUTE_EDITED_BY_ADMIN: Event(
+        BOTH,
+        "An admin updated your institute",
+        "The details of {institute_name} were changed by TrainingHub. Check your profile.",
+    ),
+    # payload: institute_name, institute_slug, document_name
+    EventType.DOCUMENT_UPLOADED_BY_ADMIN: Event(
+        BOTH,
+        "An admin uploaded a document for you",
+        "“{document_name}” was added to {institute_name} and verified.",
+    ),
+    # payload: training_title, training_slug
+    EventType.TRAINING_ADDED_BY_ADMIN: Event(
+        BOTH,
+        "An admin added a training for you",
+        "“{training_title}” is now live on TrainingHub.",
+    ),
+    EventType.TRAINING_EDITED_BY_ADMIN: Event(
+        BOTH, "An admin edited your training", "“{training_title}” was changed."
+    ),
     # payload: kind ("enquiry" or "interest"), name, enquiry_id, training_title, training_slug
     EventType.ENQUIRY_NEW: Event(
         BOTH,

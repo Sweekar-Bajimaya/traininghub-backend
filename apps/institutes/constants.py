@@ -42,6 +42,28 @@ class InstituteType:
     )
 
 
+class AdminAction:
+    """What admin did on behalf of an institute ('InstituteAdminLog.action')."""
+
+    PROFILE_EDITED = "PROFILE_EDITED"
+    DOCUMENT_UPLOADED = "DOCUMENT_UPLOADED"
+    DOCUMENT_REPLACED = "DOCUMENT_REPLACED"
+    TRAINING_ADDED = "TRAINING_ADDED"
+    TRAINING_EDITED = "TRAINING_EDITED"
+    TRAINING_PUBLISHED = "TRAINING_PUBLISHED"
+    TRAINING_SUBMITTED = "TRAINING_SUBMITTED"
+
+    CHOICES = (
+        (PROFILE_EDITED, "Details edited by admin"),
+        (DOCUMENT_UPLOADED, "Document uploaded by admin"),
+        (DOCUMENT_REPLACED, "Document replaced by admin"),
+        (TRAINING_ADDED, "Training added by admin"),
+        (TRAINING_EDITED, "Training edited by admin"),
+        (TRAINING_PUBLISHED, "Training published by admin"),
+        (TRAINING_SUBMITTED, "Training submitted by admin"),
+    )
+
+
 class MemberRole:
     OWNER = "OWNER"
     STAFF = "STAFF"
@@ -51,7 +73,10 @@ class MemberRole:
 class DocumentStatus:
     PENDING, VERIFIED, REJECTED = "PENDING", "VERIFIED", "REJECTED"
     RE_UPLOADED = "RE_UPLOADED"  # a rejected document the institute has uploaded again
-    AWAITING_REVIEW = (PENDING, RE_UPLOADED)    # documents an admin still has to look at: new uploads, and rejected ones uploaded again
+    AWAITING_REVIEW = (
+        PENDING,
+        RE_UPLOADED,
+    )  # documents an admin still has to look at: new uploads, and rejected ones uploaded again
     CHOICES = (
         (PENDING, "Pending"),
         (VERIFIED, "Verified"),

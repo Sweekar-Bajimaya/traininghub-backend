@@ -5,11 +5,14 @@ from rest_framework.validators import UniqueValidator
 
 from apps.analytics.services import percent
 from apps.common import services as common_services
+from apps.common.api.v1.serializers import LocationInputSerializer
 from apps.common.models.category import Category
 from apps.common.serializers import (
     DynamicFieldsModelSerializer,
     DynamicFieldsSerializer,
 )
+from apps.common.validators import validate_pan_vat_number
+from apps.control_panel import services
 from apps.control_panel.api.v1.selectors import (
     REVIEW_QUEUE_DEFAULT_LIMIT,
     REVIEW_QUEUE_MAX_LIMIT,
@@ -17,14 +20,18 @@ from apps.control_panel.api.v1.selectors import (
 from apps.enquiries.models import Enquiry
 from apps.faq.api.v1.serializers import FAQSerializer
 from apps.institutes.api.v1.serializers import (
+    GalleryImageSerializer,
     InstituteCEOSerializer,
     InstituteContactSerializer,
+    InstituteDocumentSerializer,
     InstituteLocationSerializer,
     InstituteSocialLinkSerializer,
 )
 from apps.institutes.constants import DocumentStatus, InstituteStatus
-from apps.institutes.models import Institute, InstituteDocument
+from apps.institutes.models import Institute, InstituteDocument, InstituteSocialLink
+from apps.institutes.validators import validate_image_file
 from apps.training.api.v1.serializers import (
+    CoverSerializer,
     LearningOutcomeSerializer,
     PortalTrainingListSerializer,
     PortalTrainingSerializer,
@@ -35,9 +42,13 @@ from apps.training.api.v1.serializers import (
 from apps.training.models import Training
 from apps.users import services as user_services
 from apps.users.api.v1.serializers import ProfileSerializer
-from apps.users.constants import GRANTABLE_PERMISSIONS
+from apps.users.constants import GRANTABLE_PERMISSIONS, SocialPlatform
 
 User = get_user_model()
+
+
+def admin_name(user):
+    return (user.full_name or user.email) if user else None
 
 
 class ReasonSerializer(DynamicFieldsSerializer):
@@ -156,6 +167,9 @@ class AdminCategorySerializer(DynamicFieldsModelSerializer):
 
 # institutes
 class AdminDocumentSerializer(DynamicFieldsModelSerializer):
+    # the admin who uploaded it for institute, or null
+    uploaded_by = serializers.SerializerMethodField()
+
     class Meta:
         model = InstituteDocument
         fields = (
@@ -163,9 +177,29 @@ class AdminDocumentSerializer(DynamicFieldsModelSerializer):
             "name",
             "status",
             "reason",
+            "uploaded_by",
             "created_at",
         )  # never the file path or URL
         read_only_fields = ("id", "name", "reason", "created_at")
+
+    def get_uploaded_by(self, obj):
+        return admin_name(obj.uploaded_by)
+
+
+class AdminDocumentUploadSerializer(InstituteDocumentSerializer):
+    """POST `name` and `file` adds a document; PATCH `file` replaces a rejected one. The view gives
+    `institute` to `save()` on a POST. Both answer with the document as the reviewer sees it."""
+
+    def create(self, validated_data):
+        return services.upload_document(by=self.request.user, **validated_data)
+
+    def update(self, instance, validated_data):
+        return services.replace_document(
+            instance, by=self.request.user, file=validated_data["file"]
+        )
+
+    def to_representation(self, instance):
+        return AdminDocumentSerializer(instance, context=self.context).data
 
 
 class DocumentReviewSerializer(serializers.Serializer):
@@ -180,6 +214,8 @@ _INSTITUTE_ACTIONS = {
     InstituteStatus.PENDING: ["approve", "reject", "request_info"],
     InstituteStatus.APPROVED: ["suspend"],
     InstituteStatus.SUSPENDED: ["reinstate"],
+    InstituteStatus.INFO_REQUESTED: ["resubmit"],
+    InstituteStatus.REJECTED: ["resubmit"],
 }
 
 
@@ -193,6 +229,7 @@ class AdminInstituteSerializer(DynamicFieldsModelSerializer):
     ceo = InstituteCEOSerializer(read_only=True, allow_null=True)
     social_links = InstituteSocialLinkSerializer(many=True, read_only=True)
     locations = InstituteLocationSerializer(many=True, read_only=True)
+    gallery = GalleryImageSerializer(many=True, read_only=True)
     available_actions = serializers.SerializerMethodField()
     trainings_count = serializers.IntegerField(
         read_only=True
@@ -211,6 +248,9 @@ class AdminInstituteSerializer(DynamicFieldsModelSerializer):
             "status_reason",
             "established_year",
             "description",
+            "logo",
+            "cover_img",
+            "gallery",
             "created_at",
             "owner_email",
             "contact",
@@ -228,6 +268,99 @@ class AdminInstituteSerializer(DynamicFieldsModelSerializer):
 
     def get_available_actions(self, obj):
         return list(_INSTITUTE_ACTIONS.get(obj.status, []))
+
+
+class AdminSocialLinkInputSerializer(serializers.Serializer):
+    """A blank `url` removes the link. The website is sent in `contact`. An `other` link (TikTok,
+    WhatsApp) needs its `label`."""
+
+    platform = serializers.ChoiceField(
+        choices=[
+            choice
+            for choice in SocialPlatform.CHOICES
+            if choice[0] != SocialPlatform.WEBSITE
+        ]
+    )
+    url = serializers.URLField(
+        allow_blank=True,
+        max_length=InstituteSocialLink._meta.get_field("url").max_length,
+    )
+    label = serializers.CharField(required=False, max_length=100)
+
+    def validate(self, attrs):
+        is_other = attrs["platform"] == SocialPlatform.OTHER
+        if is_other != ("label" in attrs):
+            raise serializers.ValidationError(
+                {"label": "Send a label for an `other` link, and only for that."}
+            )
+        return attrs
+
+
+class AdminInstituteEditSerializer(DynamicFieldsModelSerializer):
+    """PATCH institutes/{slug}/: the text of the whole edit page, saved together. Images, gallery
+    and documents have their own endpoints. The owner's login email is not editable."""
+
+    contact = InstituteContactSerializer(required=False)
+    main_location = LocationInputSerializer(required=False)
+    ceo = InstituteCEOSerializer(required=False, exclude_fields=("photo",))
+    social_links = AdminSocialLinkInputSerializer(many=True, required=False)
+
+    class Meta:
+        model = Institute
+        fields = (
+            "name",
+            "type",
+            "established_year",
+            "description",
+            "registration_number",
+            "pan_vat_number",
+            "contact",
+            "main_location",
+            "ceo",
+            "social_links",
+        )
+
+    def validate_pan_vat_number(self, value):
+        return validate_pan_vat_number(value)
+
+    def validate_social_links(self, value):
+        keys = [(link["platform"], link.get("label", "").lower()) for link in value]
+        if len(keys) != len(set(keys)):
+            raise serializers.ValidationError("Each platform can be sent only once.")
+        return value
+
+    def update(self, instance, validated_data):
+        return services.edit_institute(instance, by=self.request.user, **validated_data)
+
+
+class AdminInstituteImagesSerializer(DynamicFieldsSerializer):
+    """PATCH institutes/{slug}/images/ (multipart): any of the three."""
+
+    logo = serializers.ImageField(required=False, validators=[validate_image_file])
+    cover_img = serializers.ImageField(required=False, validators=[validate_image_file])
+    ceo_photo = serializers.ImageField(required=False, validators=[validate_image_file])
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError("Send at least one image.")
+        return attrs
+
+    def update(self, instance, validated_data):
+        return services.set_institute_images(
+            instance, by=self.request.user, **validated_data
+        )
+
+
+class AdminGalleryImageSerializer(GalleryImageSerializer):
+    """The view gives `institute` to `save()` on a POST."""
+
+    def create(self, validated_data):
+        return services.add_gallery_image(by=self.request.user, **validated_data)
+
+    def update(self, instance, validated_data):
+        return services.update_gallery_image(
+            instance, by=self.request.user, **validated_data
+        )
 
 
 class AdminInstituteListSerializer(DynamicFieldsModelSerializer):
@@ -306,13 +439,18 @@ class AdminTrainingListSerializer(PortalTrainingListSerializer):
     enquiries_count = serializers.IntegerField(
         read_only=True
     )  # annotated by the viewset
+    added_by = serializers.SerializerMethodField()
 
     class Meta(PortalTrainingListSerializer.Meta):
         fields = PortalTrainingListSerializer.Meta.fields + (
             "institute_name",
             "is_featured",
             "enquiries_count",
+            "added_by",
         )
+
+    def get_added_by(self, obj):
+        return admin_name(obj.created_by)
 
 
 class AdminTrainingSerializer(TrainingContentFields, DynamicFieldsModelSerializer):
@@ -329,6 +467,7 @@ class AdminTrainingSerializer(TrainingContentFields, DynamicFieldsModelSerialize
     enquiries_count = serializers.IntegerField(
         read_only=True
     )  # annotated by the viewset
+    added_by = serializers.SerializerMethodField()
 
     class Meta:
         model = Training
@@ -336,8 +475,12 @@ class AdminTrainingSerializer(TrainingContentFields, DynamicFieldsModelSerialize
             "institute",
             "is_featured",
             "enquiries_count",
+            "added_by",
         )
         read_only_fields = fields
+
+    def get_added_by(self, obj):
+        return admin_name(obj.created_by)
 
     def get_institute(self, obj):
         return {
@@ -375,6 +518,49 @@ class AdminTrainingSerializer(TrainingContentFields, DynamicFieldsModelSerialize
             "slug": obj.category.slug,
             "name": obj.category.name,
         }
+
+
+class AdminTrainingContentSerializer(PortalTrainingSerializer):
+    """The institute portal's own training form, for an admin. `institute` (a slug, approved only) is
+    chosen on create and never changes afterwards."""
+
+    institute = serializers.SlugRelatedField(
+        slug_field="slug",
+        queryset=Institute.objects.filter(status=InstituteStatus.APPROVED),
+    )
+
+    class Meta(PortalTrainingSerializer.Meta):
+        fields = PortalTrainingSerializer.Meta.fields + ("institute",)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        if self.instance is not None:
+            fields["institute"] = serializers.SlugRelatedField(
+                slug_field="slug", read_only=True
+            )
+        return fields
+
+    def create(self, validated_data):
+        children = self._children(validated_data)
+        return services.add_training(
+            validated_data.pop("institute"),
+            by=self.request.user,
+            **children,
+            **validated_data,
+        )
+
+    def update(self, instance, validated_data):
+        children = self._children(validated_data)
+        return services.edit_training(
+            instance, by=self.request.user, **children, **validated_data
+        )
+
+
+class AdminTrainingCoverSerializer(CoverSerializer):
+    def update(self, instance, validated_data):
+        return services.set_training_cover(
+            instance, validated_data["cover_image"], by=self.request.user
+        )
 
 
 class AdminEnquiryListSerializer(DynamicFieldsModelSerializer):

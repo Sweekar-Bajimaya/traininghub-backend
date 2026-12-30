@@ -386,6 +386,33 @@ def approve(training, *, by):
     return training
 
 
+def _ready_to_publish(training):
+    if training.created_by_id is None or training.published_at is not None:
+        raise ValidationError(
+            "Only a new training added by an admin can be published without review."
+        )
+    _ready_for_submission(training)
+
+
+@transaction.atomic
+def publish(training, *, by):
+    """Put a draft that an admin added live at once. It passes the same checks as a submit, and
+    skips the review and its notifications. Once it has been live, an edit is reviewed like any
+    other."""
+    _require_approved_institute(training.institute)
+    _transition(
+        training,
+        TrainingStatus.SUBMITTED,
+        only_from={TrainingStatus.DRAFT},
+        check=_ready_to_publish,
+    )
+    training = _transition(training, TrainingStatus.APPROVED)
+    training.published_at = timezone.now()
+    training.save(update_fields=["published_at", "modified_at"])
+    _notify_outcome(training, EventType.TRAINING_ADDED_BY_ADMIN)
+    return training
+
+
 @transaction.atomic
 def request_changes(training, *, by, reason):
     training = _transition(
@@ -491,18 +518,25 @@ def update_training(
     detail=None,
     contact=None,
     venue=None,
+    by_admin=False,
     **fields,
 ):
     """DRAFT, CHANGES_REQUESTED and REJECTED are saved as they are. APPROVED and UNPUBLISHED go
     straight back to review (hidden until approved), and the edit is refused if the result is not
-    ready to submit; the whole edit then rolls back."""
+    ready to submit; the whole edit then rolls back. With `by_admin` a SUBMITTED training can be
+    edited too: it stays in the review queue, and must stay complete."""
     training = (
         Training.objects.select_for_update(of=("self",))
         .select_related("institute", "category__parent", "venue", "detail", "contact")
         .get(pk=training.pk)
     )
     back_to_review = training.status in TrainingStatus.REVIEWED_EDIT
-    if training.status not in TrainingStatus.EDITABLE and not back_to_review:
+    in_review = by_admin and training.status == TrainingStatus.SUBMITTED
+    if (
+        training.status not in TrainingStatus.EDITABLE
+        and not back_to_review
+        and not in_review
+    ):
         raise ValidationError(
             f"A {training.get_status_display().lower()} training cannot be edited."
         )
@@ -550,13 +584,19 @@ def update_training(
             training, TrainingStatus.SUBMITTED, check=_ready_for_submission
         )
         _notify_review_requested(training, action="resubmitted")
+    elif in_review:
+        _ready_for_submission(training)
     return training
 
 
 @transaction.atomic
-def set_cover(training, image):
+def set_cover(training, image, *, by_admin=False):
+    """`by_admin`: also while it waits for review."""
     training = Training.objects.select_for_update().get(pk=training.pk)
-    if training.status not in TrainingStatus.EDITABLE:
+    allowed = TrainingStatus.EDITABLE | (
+        {TrainingStatus.SUBMITTED} if by_admin else set()
+    )
+    if training.status not in allowed:
         raise ValidationError(
             "The cover can only change while the training is a draft or being revised."
         )

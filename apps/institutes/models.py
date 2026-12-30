@@ -8,6 +8,7 @@ from apps.common.models.base import BaseModel, SlugModel
 from apps.common.utils.helpers import get_upload_path
 from apps.common.validators import validate_phone_number
 from apps.institutes.constants import (
+    AdminAction,
     DocumentStatus,
     InstituteStatus,
     InstituteType,
@@ -114,6 +115,15 @@ class InstituteDocument(BaseModel):
     )
     reason = models.TextField(blank=True)
 
+    # the admin who uploaded the current file on the institute's behalf; null = the institute did
+    uploaded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
     class Meta:
         indexes = [
             models.Index(
@@ -162,6 +172,27 @@ class InstituteLocation(BaseModel):
         indexes = [
             models.Index(
                 fields=["institute", "is_active"], name="institutes_loc_active_idx"
+            )
+        ]
+
+
+class InstituteAdminLog(BaseModel):
+    """One row per thing an admin did on the institute's behalf. Append only. Status changes are
+    not here: they are in `InstituteStatusLog`."""
+
+    institute = models.ForeignKey(
+        Institute, on_delete=models.CASCADE, related_name="admin_logs"
+    )
+    action = models.CharField(max_length=30, choices=AdminAction.CHOICES)
+    detail = models.CharField(max_length=500, blank=True)
+    by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["institute", "created_at"], name="institutes_adminlog_idx"
             )
         ]
 
