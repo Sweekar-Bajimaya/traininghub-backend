@@ -178,7 +178,7 @@ apps/
                           or a valid `App-Key` header passes, anything else is a 403. `services.is_valid_key` caches a key that exists
                           for 5 minutes and a `post_delete` signal forgets it at once. Required (decided 2026-11-20) on the public
                           write endpoints only: `POST enquiries/`, `POST analytics/views/`, `institute/register/` and its `send-otp/` / `verify-otp/`; every
-                          read, login, the password-reset codes and the invitation accept stay open. Those views set `authentication_classes = []`,
+                          read, login, the password-reset codes and reset, and the invitation accept stay open. Those views set `authentication_classes = []`,
                           so on them a signed-in user gets no pass: the origin or the key decides. Imports no domain app
   api/v1/urls.py          declares every URL prefix: `user/`, `locations/`, `categories/`, `trainings/`, `institutes/`,
                           `enquiries/`, `institute/trainings/`, `institute/enquiries/`, `institute/analytics/`, `institute/`, `admin/`,
@@ -201,9 +201,11 @@ apps/
   users/                  custom User (email login), roles/permissions, JWT auth, `services.py` (admin
                           create/update, suspend, password change, one-time codes: `send_otp`, `verify_otp`,
                           `consume_otp`, plus `send_password_reset_otp` and the institute-registration pair
-                          `send_registration_otp` / `verify_registration_otp`; cache only), `tasks.py` (OTP
+                          `send_registration_otp` / `verify_registration_otp`; cache only; `reset_password` uses
+                          a reset code up and calls `change_password`), `tasks.py` (OTP and "password changed"
                           emails), API under `user/` (auth/, me/, users/{id}/status/,
-                          auth/otp/{send,verify}/ for password reset; the admin-team API is in `control_panel`),
+                          auth/otp/{send,verify}/ and auth/password/reset/ for a forgotten password; the admin-team
+                          API is in `control_panel`),
                           management command `generate_rsa_keys`;
                           also owns the registration OTP serializers that `institute/register/send-otp|verify-otp/` use;
                           `services.admins_with_permission` resolves the admin recipients of a notification, and `create_admin`
@@ -292,16 +294,18 @@ apps/
                           of the other apps, which keep the rules. `users/{id}/status/` (suspend) is still in `users`.
                           Nothing imports `control_panel` except `apps/api/v1/urls.py`; new admin endpoints go here,
                           not in the resource's own app (the notification inbox is the exception: it serves every signed-in user)
-  templates/email/        HTML email templates (`base_email`, `otp_email`, `registration_otp_email`, `notification_email`);
-                          `TEMPLATES["DIRS"]` points at `apps/templates`
+  templates/email/        HTML email templates. All extend `base_email.html`, which holds the markup; a child only sets
+                          values with `{% with %}` inside `{% block email %}` (the list is at the top of the base). `otp_email`,
+                          `registration_otp_email`, `invitation_email`, `password_changed_email`, and one per notification
+                          event in `events/<type>.html`, with `notification_email.html` for an event that has none
+                          (`notification/emails.py`). `TEMPLATES["DIRS"]` points at `apps/templates`
 docs/  design/            see "Source of truth"
 .graphifyignore           what the knowledge graph leaves out; see "Knowledge graph scope"
 graphify-out/             the generated knowledge graph (graph.json, GRAPH_REPORT.md, graph.html); written by graphify, never hand-edited; only graph.json and GRAPH_REPORT.md are committed
 ```
 
 Planned apps (not created yet): later `applications`,
-`learners`, `reviews`. Planned in `users`: a password-reset endpoint that consumes a verified `OTPPurpose.PASSWORD_RESET`
-code (send and verify exist; nothing sets the new password yet), and forcing a new admin to change the initial password
+`learners`, `reviews`. Planned in `users`: forcing a new admin to change the initial password
 (`must_change_password`). Planned in `training`: a status log of its own, so training approvals and rejections join the institute activity timeline.
 Planned in `notification`: a link per event in the email (needs the frontend routes) and email for the other admin events (a registry entry each).
 Each app (except `control_panel`, which has no models) follows `models.py`, `admin.py`, `migrations/`, `api/v1/{serializers,views,urls}.py`
@@ -326,7 +330,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 | purge notifications | `python manage.py purge_notifications` (deletes read notifications older than 90 days and any older than 180; the once-only `NotificationDedupe` rows stay; safe any time, prints `Deleted N notification(s)`). Schedule it daily: Django admin > Django Q > Scheduled tasks, function `apps.notification.tasks.purge_notifications` |
 | dev server | `python manage.py runserver` |
 | list URLs and their views | `DEBUG=true python manage.py show_urls` (django-extensions: `DEBUG` must be in the process environment, because `settings/__init__.py` imports `base` before `env.py` can set it; filter with `grep institute/trainings`) |
-| task worker | `python manage.py qcluster` (needs Redis); without it, staff invitation emails, one-time-code emails, notification emails and search-vector refreshes (institute rename, category rename or move) stay queued; it does not reload code, so restart it after changing a task or a service it calls |
+| task worker | `python manage.py qcluster` (needs Redis); without it, staff invitation emails, one-time-code emails, "password changed" emails, notification emails and search-vector refreshes (institute rename, category rename or move) stay queued; it does not reload code, so restart it after changing a task or a service it calls |
 | tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`, `admin/dashboard/review-queue/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts, the page-view beacon); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
 | lint / typecheck | unverified - pylint is in dev.txt but there is no config |
 | query the knowledge graph | `graphify query "<symbol or phrase>"`, `graphify explain "<name>"`, `graphify path "<A>" "<B>" --undirected`. `query` matches keywords ("which tests cover X" also hits anything named `cover`), so name the symbol; `path` is directed by default and finds nothing for most pairs without `--undirected` |
@@ -488,6 +492,10 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   address; build them nowhere else. Each purpose (`OTPPurpose`) has its own keys, so a code works only for the flow it was
   sent for. In tests mock `apps.users.services.async_task`: a real one lands in the Redis queue that a running `qcluster`
   also reads, and it would send real mail.
+- **Django template tags cannot span two lines.** An HTML formatter that wraps a `{% ... %}` tag (Prettier on save did,
+  in `base_email.html`) makes every email raise `TemplateSyntaxError`, the one-time codes included. Format the email
+  templates with djLint (`djlint apps/templates/email --reformat --profile=django`; installed separately, not in
+  `requirements/`), not with an HTML formatter.
 - **Enquiries are written only through `apps/enquiries/services.py`.** `submit_enquiry` copies `institute` from the training
   (the serializer hands it the phone already normalised to ten digits), refuses what the rules refuse and counts the phone
   number in Redis (`enquiry_phone_<phone>`, 24 hours; tests clear it with `reset_limits()`); the unique index
@@ -570,7 +578,6 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 
 - Keep every enquiry indefinitely, or delete old ones? Nothing deletes them today.
 - Where the frontend stores access/refresh tokens (memory, `localStorage`, httpOnly cookie).
-- How an admin's password is reset (the API only lets the Super Admin set the initial password).
 - Whether `/admin/` is renamed or restricted at the proxy before production (it is on the default path, no 2FA).
 - The team still has to document where the location data came from.
 - Who edits Nepal locations at runtime (today only `load_locations` writes them; the admin site is read-only).

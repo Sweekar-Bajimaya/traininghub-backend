@@ -112,6 +112,23 @@ def change_password(user, new_password):
     _revoke_refresh_tokens(user)
 
 
+@transaction.atomic
+def reset_password(email, otp, new_password):
+    """Set a new password with an emailed code. Signs the user out everywhere.
+    The code is checked here as well as in the serializer, so no caller can skip it, and it
+    is used up only once: consume_otp lets one of two parallel requests through."""
+    verify_otp(email, otp, purpose=OTPPurpose.PASSWORD_RESET)
+    user = User.objects.select_for_update().get(email__iexact=email)
+    consume_otp(email, purpose=OTPPurpose.PASSWORD_RESET)
+    change_password(user, new_password)
+    transaction.on_commit(
+        lambda: async_task(
+            "apps.users.tasks.send_password_changed_email_task", user.email
+        )
+    )
+    return user
+
+
 # one-time codes (password reset, email verification at institute registration)
 # The code lives only in the cache, never in the queued task: the task gets the address and
 # reads the code when it runs, so django-q's results table never stores a code.
@@ -258,6 +275,16 @@ def send_registration_otp_email(email, otp):
         from_email=None,
         recipient_list=[email],
         html_message=html_message,
+    )
+
+
+def send_password_changed_email(email):
+    send_mail(
+        subject="Your password was changed - TrainingHub",
+        message="Your TrainingHub password was just changed. If this was not you, contact support.",
+        from_email=None,
+        recipient_list=[email],
+        html_message=render_to_string("email/password_changed_email.html"),
     )
 
 

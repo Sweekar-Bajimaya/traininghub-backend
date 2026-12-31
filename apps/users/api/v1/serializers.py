@@ -1,5 +1,6 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import FileExtensionValidator
 from rest_framework import serializers
 from rest_framework.validators import UniqueValidator
@@ -186,6 +187,41 @@ class VerifyOTPSerializer(NormalizedEmailSerializer):
             validated_data["email"],
             validated_data["otp"],
             purpose=OTPPurpose.PASSWORD_RESET,
+        )
+        return validated_data
+
+
+class PasswordResetSerializer(NormalizedEmailSerializer):
+    otp = OTPField()
+    new_password = serializers.CharField(write_only=True)
+    confirm_password = serializers.CharField(write_only=True)
+    message = "Password reset. You can now log in."
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["confirm_password"]:
+            raise serializers.ValidationError(
+                {"confirm_password": "Passwords do not match."}
+            )
+        services.verify_otp(
+            attrs["email"], attrs["otp"], purpose=OTPPurpose.PASSWORD_RESET
+        )
+        user = User.objects.get(email__iexact=attrs["email"])
+        # checked before the code is used up, so a weak password does not cost a new code
+        try:
+            validate_password(attrs["new_password"], user)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError({"new_password": error.messages})
+        if user.check_password(attrs["new_password"]):
+            raise serializers.ValidationError(
+                {"new_password": "New password must differ from the old password."}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        services.reset_password(
+            validated_data["email"],
+            validated_data["otp"],
+            validated_data["new_password"],
         )
         return validated_data
 

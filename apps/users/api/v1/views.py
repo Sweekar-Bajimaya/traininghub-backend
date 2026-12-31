@@ -12,6 +12,7 @@ from apps.common.viewsets import ActionAPIView
 from apps.users.api.v1.serializers import (
     LoginSerializer,
     PasswordChangeSerializer,
+    PasswordResetSerializer,
     ProfileSerializer,
     SendOTPSerializer,
     UpdateStatusSerializer,
@@ -53,6 +54,15 @@ class PasswordChangeView(UpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class PasswordResetView(ActionAPIView):
+    """Sets a new password with an emailed code."""
+    serializer_class = PasswordResetSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [IdentityScopedRateThrottle]
+    throttle_scope = "password_reset"
 
 
 class UserStatusView(UpdateAPIView):

@@ -5,7 +5,8 @@ from django.test import TestCase
 from apps.users.constants import Role
 
 User = get_user_model()
-
+RESET_URL = "/api/v1/user/auth/password/reset/"
+NEW_PASSWORD = "Fresh-Passw0rd-2027"
 
 class UserConstraintTests(TestCase):
     def test_create_superuser_sets_role(self):
@@ -366,3 +367,92 @@ class OtpApiTests(UsersApiTestCase):
         self.client.credentials(HTTP_AUTHORIZATION="Bearer not-a-real-token")
         with mock.patch("apps.users.services.async_task"):
             self.assertEqual(self.send().status_code, 200)
+
+
+class PasswordResetApiTests(UsersApiTestCase):
+    def setUp(self):
+        super().setUp()
+        cache.delete_pattern("*_otp_*")
+        with mock.patch("apps.users.services.async_task"):
+            services.send_password_reset_otp("staff@example.com")
+        self.otp = services.get_otp("staff@example.com", purpose=OTPPurpose.PASSWORD_RESET)
+
+    def reset(self, **changes):
+        data = {
+            "email": "staff@example.com",
+            "otp": self.otp,
+            "new_password": NEW_PASSWORD,
+            "confirm_password": NEW_PASSWORD,
+            **changes,
+        }
+        return self.client.post(RESET_URL, data, format="json")
+
+    def assert_password(self, password):
+        self.staff.refresh_from_db()
+        self.assertTrue(self.staff.check_password(password))
+
+    def test_the_right_code_sets_the_password_and_signs_out_everywhere(self):
+        refresh = RefreshToken.for_user(self.staff)
+        res = self.reset(email="Staff@Example.com")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assert_password(NEW_PASSWORD)
+        self.assertTrue(BlacklistedToken.objects.filter(token__jti=refresh["jti"]).exists())
+
+    def test_a_code_works_once(self):
+        self.assertEqual(self.reset().status_code, 200)
+        res = self.reset(new_password="Another-Passw0rd-9", confirm_password="Another-Passw0rd-9")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("otp", res.data)
+        self.assert_password(NEW_PASSWORD)
+
+    def test_a_wrong_code_changes_nothing(self):
+        res = self.reset(otp="000000" if self.otp != "000000" else "111111")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("otp", res.data)
+        self.assert_password(PASSWORD)
+
+    def test_five_wrong_codes_lock_the_code(self):
+        wrong = "000000" if self.otp != "000000" else "111111"
+        for _ in range(5):
+            self.assertEqual(self.reset(otp=wrong).status_code, 400)
+        cache.delete_pattern("throttle_*")  # so the 429 below is the code lock, not the rate limit
+        self.assertEqual(self.reset().status_code, 429)
+        self.assert_password(PASSWORD)
+
+    def test_a_weak_password_does_not_use_up_the_code(self):
+        res = self.reset(new_password="123", confirm_password="123")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("new_password", res.data)
+        self.assertEqual(self.reset().status_code, 200)
+
+    def test_the_passwords_must_match(self):
+        res = self.reset(confirm_password="something-else-1")
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("confirm_password", res.data)
+
+    def test_the_old_password_is_refused(self):
+        res = self.reset(new_password=PASSWORD, confirm_password=PASSWORD)
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("new_password", res.data)
+
+    def test_a_registration_code_cannot_reset_a_password(self):
+        with mock.patch("apps.users.services.async_task"):
+            services.send_otp("other@example.com", purpose=OTPPurpose.INSTITUTE_REGISTRATION)
+        code = services.get_otp("other@example.com", purpose=OTPPurpose.INSTITUTE_REGISTRATION)
+        self.assertEqual(self.reset(email="other@example.com", otp=code).status_code, 400)
+
+    def test_requests_are_throttled_per_email(self):
+        for _ in range(5):
+            self.reset(confirm_password="x")
+        self.assertEqual(self.reset().status_code, 429)
+
+    def test_a_successful_reset_emails_a_notice(self):
+        with mock.patch("apps.users.services.async_task") as queued:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.reset().status_code, 200)
+        queued.assert_called_once_with(
+            "apps.users.tasks.send_password_changed_email_task", "staff@example.com"
+        )
+        import_string(queued.call_args.args[0])(queued.call_args.args[1])
+        self.assertIn("password was changed", mail.outbox[-1].subject)
+

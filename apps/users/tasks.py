@@ -16,6 +16,7 @@ from apps.users.constants import OTPPurpose
 from apps.users.services import (
     get_otp,
     send_otp_email,
+    send_password_changed_email,
     send_registration_otp_email,
 )
 
@@ -40,3 +41,10 @@ def send_otp_email_task(email):
 
 def send_registration_otp_email_task(email):
     _deliver_otp(email, OTPPurpose.INSTITUTE_REGISTRATION, send_registration_otp_email)
+
+
+def send_password_changed_email_task(email):
+    try:
+        send_password_changed_email(email)
+    except Exception:
+        logger.exception("Failed to send the password-changed email to %s", email)
