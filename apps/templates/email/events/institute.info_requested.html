@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Info requested" badge_tone="sky" preheader="Update your details and resubmit to continue the review." %}
+    {% with title="We need a little more information" lead="Your registration is on hold until you update these details." record_name=notification.payload.institute_name record_sub="Training institute" note_label="What we need" note_text=notification.payload.reason note_tone="sky" button_label="Update and resubmit" button_url=frontend_url|add:"/institute/my-institute" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

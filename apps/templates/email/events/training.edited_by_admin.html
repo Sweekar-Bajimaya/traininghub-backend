@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Updated" badge_tone="slate" preheader="Check that the details are correct." %}
+    {% with title="An admin edited your training" lead="The TrainingHub team changed this training. Please check that the details are correct." record_name=notification.payload.training_title record_sub="Training" button_label="Check training" button_url=frontend_url|add:"/institute/trainings" small="If this training was live, it is hidden from learners until the changes are reviewed." %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

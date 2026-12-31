@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Active" badge_tone="green" preheader="The suspension has been lifted." %}
+    {% with title="Your institute is active again" lead="We have lifted the suspension. Learners can see your profile and approved trainings again." record_name=notification.payload.institute_name record_sub="Training institute" button_label="Go to dashboard" button_url=frontend_url|add:"/institute/dashboard" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

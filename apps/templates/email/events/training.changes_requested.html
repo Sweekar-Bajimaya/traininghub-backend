@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Changes requested" badge_tone="amber" preheader="See what to change, then submit it again." %}
+    {% with title="Your training needs a few changes" lead="Make the changes below, then submit the training again." record_name=notification.payload.training_title record_sub="Training" note_label="What to change" note_text=notification.payload.reason note_tone="amber" button_label="Edit training" button_url=frontend_url|add:"/institute/trainings" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

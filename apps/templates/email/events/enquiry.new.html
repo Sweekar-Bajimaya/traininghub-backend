@@ -1,0 +1,16 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% if notification.payload.kind == "interest" %}
+    {% with badge="New interest" badge_tone="sky" preheader="Follow up while it is fresh." %}
+      {% with title="Someone is interested in your training" lead="Follow up with them while it is fresh." row_name=notification.payload.name row_phone=notification.payload.phone row_training=notification.payload.training_title row_time=notification.payload.preferred_time note_label="Message" note_text=notification.payload.message note_tone="slate" button_label="Open enquiries" button_url=frontend_url|add:"/institute/enquiries" %}
+        {{ block.super }}
+      {% endwith %}
+    {% endwith %}
+  {% else %}
+    {% with badge="New enquiry" badge_tone="sky" preheader="A learner has a question about your training." %}
+      {% with title="You have a new enquiry" lead="A learner is waiting to hear from you." row_name=notification.payload.name row_phone=notification.payload.phone row_training=notification.payload.training_title row_time=notification.payload.preferred_time note_label="Message" note_text=notification.payload.message note_tone="slate" button_label="Open enquiries" button_url=frontend_url|add:"/institute/enquiries" %}
+        {{ block.super }}
+      {% endwith %}
+    {% endwith %}
+  {% endif %}
+{% endblock %}

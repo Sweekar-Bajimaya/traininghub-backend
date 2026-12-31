@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Updated" badge_tone="slate" preheader="Check that your profile is correct." %}
+    {% with title="An admin updated your institute" lead="The TrainingHub team changed some of your institute's details. Please check that everything is correct." record_name=notification.payload.institute_name record_sub="Training institute" button_label="Check your profile" button_url=frontend_url|add:"/institute/my-institute" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

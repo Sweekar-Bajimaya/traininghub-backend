@@ -1,0 +1,15 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Milestone" badge_tone="green" preheader="See how many seats are taken." %}
+    {% with title="Your training reached a seat milestone" lead="has converted enquiries for this share of its seats." strong=notification.payload.training_title meter_value=notification.payload.percent meter_seats="yes" meter_unit="of seats filled" button_label="View training" button_url=frontend_url|add:"/institute/trainings" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}
+{% block extra %}
+  <p style="margin:16px 0 0;
+            font-family:'Bricolage Grotesque','Segoe UI',Helvetica,Arial,sans-serif;
+            font-size:15px;
+            line-height:22px;
+            color:#334155">{{ notification.payload.converted }} of {{ notification.payload.seats }} seats are taken by converted enquiries.</p>
+{% endblock %}

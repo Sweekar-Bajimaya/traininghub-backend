@@ -1,0 +1,12 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Invitation" badge_tone="sky" preheader="Accept your invitation to join the team." page_title="Staff invitation" footer="You received this because an institute owner entered this address. If you were not expecting it, ignore this email." %}
+    {% with title="You are invited to join the team" strong=institute_name lead="has invited you to help manage its trainings and enquiries on TrainingHub." record_name=institute_name record_sub="Training institute" button_label="Accept invitation" button_url=accept_url %}
+      {% with expiry=expires_at|date:"d M Y" %}
+        {% with small="This invitation is valid until "|add:expiry|add:". If the button does not work, open this link:" link=accept_url %}
+          {{ block.super }}
+        {% endwith %}
+      {% endwith %}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

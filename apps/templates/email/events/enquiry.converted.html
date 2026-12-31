@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Converted" badge_tone="green" preheader="A teammate marked an enquiry as converted." %}
+    {% with title="An enquiry was converted" lead="One of your teammates marked this enquiry as converted." row_name=notification.payload.name row_training=notification.payload.training_title row_changed_by=notification.payload.changed_by button_label="Open enquiries" button_url=frontend_url|add:"/institute/enquiries" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

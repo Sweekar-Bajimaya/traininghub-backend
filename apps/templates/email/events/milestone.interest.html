@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Milestone" badge_tone="sky" preheader="They left their details so that you can follow up." %}
+    {% with title="Interest in your training is growing" lead="has reached a new interest milestone." meter_unit="people interested" strong=notification.payload.training_title meter_value=notification.payload.threshold button_label="Open enquiries" button_url=frontend_url|add:"/institute/enquiries" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

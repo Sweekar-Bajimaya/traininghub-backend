@@ -242,7 +242,7 @@ def consume_otp(email, *, purpose):
 def send_otp_email(email, otp):
     html_message = render_to_string("email/otp_email.html", {"otp": otp})
     send_mail(
-        subject="Your OTP Code - Merojob Mentor",
+        subject="Your password reset code - TrainingHub",
         message=f"Your OTP is {otp}. It expires in 5 minutes.",
         from_email=None,
         recipient_list=[email],
@@ -253,7 +253,7 @@ def send_otp_email(email, otp):
 def send_registration_otp_email(email, otp):
     html_message = render_to_string("email/registration_otp_email.html", {"otp": otp})
     send_mail(
-        subject="Verify your email - Merojob Mentor",
+        subject="Verify your email - TrainingHub",
         message=f"Your verification code is {otp}. It expires in 5 minutes.",
         from_email=None,
         recipient_list=[email],

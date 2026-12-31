@@ -1,0 +1,16 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% if notification.payload.action == "resubmitted" %}
+    {% with badge="Pending review" badge_tone="amber" preheader="It is hidden from learners until it is approved again." %}
+      {% with title="Your training is back in review" lead="The latest changes need a review. Learners cannot see the training until it is approved." record_name=notification.payload.training_title record_sub="Training" button_label="View training" button_url=frontend_url|add:"/institute/trainings" %}
+        {{ block.super }}
+      {% endwith %}
+    {% endwith %}
+  {% else %}
+    {% with badge="Pending review" badge_tone="amber" preheader="We will email you when the review is done." %}
+      {% with title="Your training is in review" lead="We have received your training. It will be public once it is approved, and we will email you the result." record_name=notification.payload.training_title record_sub="Training" button_label="View training" button_url=frontend_url|add:"/institute/trainings" %}
+        {{ block.super }}
+      {% endwith %}
+    {% endwith %}
+  {% endif %}
+{% endblock %}

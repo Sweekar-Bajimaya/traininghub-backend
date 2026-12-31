@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Verified" badge_tone="green" preheader="It is already verified. You do not need to do anything." %}
+    {% with title="An admin uploaded a document for you" lead="It is already verified. You do not need to do anything." record_name=notification.payload.document_name record_sub="Verification document" button_label="View your profile" button_url=frontend_url|add:"/institute/my-institute" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

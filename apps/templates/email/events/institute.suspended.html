@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Suspended" badge_tone="red" preheader="Your trainings are hidden from learners." %}
+    {% with title="Your institute is suspended" lead="Your profile and trainings are hidden from learners. You can still log in." record_name=notification.payload.institute_name record_sub="Training institute" note_label="Reason" note_text=notification.payload.reason note_tone="red" button_label="Go to dashboard" button_url=frontend_url|add:"/institute/dashboard" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

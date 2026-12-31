@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Rejected" badge_tone="red" preheader="See the reason and resubmit when you are ready." %}
+    {% with title="Your institute was not approved" lead="We reviewed your registration and could not approve it. You can correct the details and resubmit." record_name=notification.payload.institute_name record_sub="Training institute" note_label="Reason" note_text=notification.payload.reason note_tone="red" button_label="Review your details" button_url=frontend_url|add:"/institute/my-institute" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

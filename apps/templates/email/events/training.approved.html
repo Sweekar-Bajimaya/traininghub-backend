@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Approved" badge_tone="green" preheader="Learners can now find it and send enquiries." %}
+    {% with title="Your training is live" lead="Learners can now find it on TrainingHub and send you enquiries." record_name=notification.payload.training_title record_sub="Training" button_label="View training" button_url=frontend_url|add:"/institute/trainings" small="Editing a live training sends it back to review and hides it until it is approved again." %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

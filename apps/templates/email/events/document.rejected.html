@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Action needed" badge_tone="red" preheader="See the reason and upload a new file." %}
+    {% with title="Please upload this document again" lead="We could not verify one of your documents." record_name=notification.payload.document_name record_sub="PDF, JPG or PNG, up to 5 MB" note_label="Reason" note_text=notification.payload.reason note_tone="red" button_label="Upload a new file" button_url=frontend_url|add:"/institute/my-institute" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

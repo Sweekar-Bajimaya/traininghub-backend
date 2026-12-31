@@ -15,7 +15,11 @@ def send(notification):
         from_email=None,  # DEFAULT_FROM_EMAIL
         recipient_list=[notification.recipient.email],
         html_message=render_to_string(
-            "email/notification_email.html",
+            # an event without its own design gets the generic one
+            [
+                f"email/events/{notification.type}.html",
+                "email/notification_email.html",
+            ],
             {"notification": notification, "frontend_url": settings.FRONTEND_BASE_URL},
         ),
     )

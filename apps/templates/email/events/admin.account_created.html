@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Admin account" badge_tone="sky" preheader="Log in and change your initial password." footer="You received this because an admin account was created for this address." %}
+    {% with title="Your admin account is ready" lead="You can now log in to the TrainingHub admin console." note_label="Change your password first" note_tone="amber" note_text="The Super Admin will give you your initial password separately. Change it as soon as you log in." button_label="Log in" button_url=frontend_url|add:"/admin/login" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

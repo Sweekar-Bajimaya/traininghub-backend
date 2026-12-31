@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Rejected" badge_tone="red" preheader="See the reason for the decision." %}
+    {% with title="Your training was not approved" lead="We reviewed this training and could not publish it." record_name=notification.payload.training_title record_sub="Training" button_label="View training" button_url=frontend_url|add:"/institute/trainings" note_label="Reason" note_text=notification.payload.reason note_tone="red" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

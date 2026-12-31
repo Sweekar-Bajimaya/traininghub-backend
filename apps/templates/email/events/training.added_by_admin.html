@@ -1,0 +1,8 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Live" badge_tone="green" preheader="It is now live on TrainingHub." %}
+    {% with title="An admin added a training for you" lead="It is now live on TrainingHub. Please check the dates, fee and venue." record_name=notification.payload.training_title record_sub="Training" button_label="Check training" button_url=frontend_url|add:"/institute/trainings" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "email/base_email.html" %}
+{% block email %}
+  {% with badge="Approved" badge_tone="green" preheader=notification.payload.institute_name|add:" is now public on TrainingHub." %}
+    {% with title="Your institute is approved" lead="Learners can now find you on TrainingHub." record_name=notification.payload.institute_name record_sub="Training institute" button_label="Go to dashboard" button_url=frontend_url|add:"/institute/dashboard" %}
+      {{ block.super }}
+    {% endwith %}
+  {% endwith %}
+{% endblock %}
+{% block extra %}
+  <p style="margin:24px 0 4px;
+            font-family:'Bricolage Grotesque','Segoe UI',Helvetica,Arial,sans-serif;
+            font-size:16px;
+            line-height:24px;
+            font-weight:700;
+            color:#1f2a63">What to do next</p>
+  <ul style="margin:0;
+             padding-left:20px;
+             font-family:'Bricolage Grotesque','Segoe UI',Helvetica,Arial,sans-serif;
+             font-size:15px;
+             line-height:24px;
+             color:#334155">
+    <li style="padding:4px 0;">Add your first training and submit it for review.</li>
+    <li style="padding:4px 0;">Complete your profile with a description, photos and social links.</li>
+    <li style="padding:4px 0;">Watch for enquiries. We will email you when one arrives.</li>
+  </ul>
+{% endblock %}
