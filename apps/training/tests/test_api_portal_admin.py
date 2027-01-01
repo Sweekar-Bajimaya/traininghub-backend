@@ -2,6 +2,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
+from apps.team.tests.helpers import builtin
 from apps.institutes.constants import InstituteStatus, MemberRole
 from apps.institutes.models import InstituteMember
 from apps.training.constants import TrainingShift, TrainingStatus
@@ -33,8 +34,7 @@ class PortalTestCase(APITestCase):
         self.institute, self.owner, self.location = approved_institute()
         self.category = make_category()
         self.staff = User.objects.create_user(
-            "staff@example.com", PASSWORD, role=Role.INSTITUTE_STAFF
-        )
+            "staff@example.com", PASSWORD, role=Role.INSTITUTE_STAFF, access_role=builtin("manager"))
         InstituteMember.objects.create(
             user=self.staff, institute=self.institute, role=MemberRole.STAFF
         )
@@ -458,7 +458,7 @@ class AdminApiTests(APITestCase):
         self.training = make_training(self.institute, status=S.SUBMITTED)
 
     def test_access_matrix(self):
-        other_admin = make_admin("other@example.com", permissions=["manage_institutes"])
+        other_admin = make_admin("other@example.com", permissions=["institutes"])
         for user, expected in ((None, 401), (self.owner, 403), (other_admin, 403), (self.reviewer, 200)):
             with self.subTest(user=getattr(user, "email", "anonymous")):
                 self.client.force_authenticate(user)

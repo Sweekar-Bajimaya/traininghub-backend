@@ -138,7 +138,9 @@ def _check_converted_milestone(training, staff):
 
 
 def _notify_enquiry_created(enquiry, training):
-    staff = list(institute_services.staff_users(enquiry.institute))
+    staff = list(
+        institute_services.staff_users(enquiry.institute, permission="enquiries.view")
+    )
     notification_services.notify(
         EventType.ENQUIRY_NEW,
         recipients=staff,
@@ -155,7 +157,9 @@ def _notify_enquiry_created(enquiry, training):
 
 def _notify_converted(enquiry, by):
     training = enquiry.training
-    everyone = list(institute_services.staff_users(enquiry.institute))
+    everyone = list(
+        institute_services.staff_users(enquiry.institute, permission="enquiries.view")
+    )
     # the owner and the other staff hear about it; the person who made the change already knows
     others = [user for user in everyone if user.pk != by.pk]
     notification_services.notify(

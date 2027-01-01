@@ -14,7 +14,7 @@ class DocumentEventTests(NoQueueMixin, TestCase):
         super().setUp()
         self.institute, self.owner, _ = approved_institute()
         self.reviewer = make_admin(
-            "reviewer@example.com", permissions=("manage_institutes",)
+            "reviewer@example.com", permissions=("institutes",)
         )
         self.document = InstituteDocument.objects.create(
             institute=self.institute,

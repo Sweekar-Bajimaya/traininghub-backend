@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from rest_framework.test import APITestCase
 
+from apps.team.tests.helpers import create_admin
 from apps.common import services
 from apps.common.constants import CATEGORY_TREE_CACHE_KEY
 from apps.common.models.category import Category
@@ -114,17 +115,17 @@ class CategoryTreeApiTests(APITestCase):
 
 class AdminCategoryApiTests(APITestCase):
     def setUp(self):
-        self.reviewer = self.admin_with(["manage_categories"], "cat@example.com")
+        self.reviewer = self.admin_with(["categories"], "cat@example.com")
 
     def admin_with(self, permissions, email):
-        admin = user_services.create_admin(
+        admin = create_admin(
             email=email, password=PASSWORD, full_name="Admin", permissions=permissions
         )
         return User.objects.get(pk=admin.pk)
 
     def test_access_matrix(self):
         _, staff = make_institute()
-        other_admin = self.admin_with(["manage_institutes"], "other@example.com")
+        other_admin = self.admin_with(["institutes"], "other@example.com")
         for user, expected in ((None, 401), (staff, 403), (other_admin, 403), (self.reviewer, 200)):
             with self.subTest(user=getattr(user, "email", "anonymous")):
                 self.client.force_authenticate(user)

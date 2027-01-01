@@ -15,7 +15,7 @@ from apps.analytics.constants import ReportPeriod
 from apps.app_key.api.v1.permissions import DistributedKeyAuthentication
 from apps.common.viewsets import ActionAPIView
 from apps.enquiries.models import Enquiry
-from apps.institutes.permissions import IsInstituteMember
+from apps.team.permissions import HasInstitutePermission
 
 
 def as_options(choices):
@@ -60,7 +60,8 @@ class PeriodsView(RetrieveAPIView):
 class PortalAccess:
     """The caller's own institute only, so there is no way to read another institute's numbers."""
 
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "analytics.view"
 
     def get_enquiries(self):
         return Enquiry.objects.filter(

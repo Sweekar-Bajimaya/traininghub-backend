@@ -46,13 +46,13 @@ class AdminReportTestCase(APITestCase):
             category=make_category("Barista", "Hospitality"),
             title="Beta course",
         )
-        self.reader = make_admin("reader@example.com", permissions=("manage_enquiries",))
+        self.reader = make_admin("reader@example.com", permissions=("enquiries", "reports",))
         self.client.force_authenticate(self.reader)
 
 
 class AccessTests(AdminReportTestCase):
     def test_access_matrix(self):
-        no_permission = make_admin("trainings@example.com", permissions=("manage_trainings",))
+        no_permission = make_admin("trainings@example.com", permissions=("trainings",))
         super_admin = User.objects.create_superuser("root@example.com", PASSWORD)
         # `manage_enquiries` or the Super Admin may read; an anonymous caller, an institute owner and
         # an admin without the permission may not

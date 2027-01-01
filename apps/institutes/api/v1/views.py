@@ -14,7 +14,6 @@ from rest_framework.generics import (
     RetrieveUpdateDestroyAPIView,
     UpdateAPIView,
 )
-from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -22,19 +21,15 @@ from apps.app_key.api.v1.permissions import DistributedKeyAuthentication
 from apps.common.throttling import IdentityScopedRateThrottle
 from apps.common.viewsets import (
     ActionAPIView,
-    CreateListDestroyViewSet,
     CreateListRetrieveUpdateViewSet,
     CreateListUpdateDestroyViewSet,
     CreateListUpdateViewSet,
-    DestroyViewSet,
-    ListViewSet,
     ReadOnlyViewSet,
 )
 from apps.enquiries import services as enquiry_services
 from apps.enquiries.models import Enquiry
 from apps.institutes import services
 from apps.institutes.api.v1.serializers import (
-    AcceptInvitationSerializer,
     GalleryImageSerializer,
     GalleryReorderSerializer,
     InstituteActionRequiredSerializer,
@@ -47,10 +42,8 @@ from apps.institutes.api.v1.serializers import (
     InstituteRegistrationSerializer,
     InstituteSocialLinkSerializer,
     InstituteSummarySerializer,
-    InvitationSerializer,
     PublicInstituteDetailSerializer,
     PublicInstituteListSerializer,
-    StaffSerializer,
 )
 from apps.institutes.constants import InstituteStatus
 from apps.institutes.models import (
@@ -59,16 +52,14 @@ from apps.institutes.models import (
     InstituteContact,
     InstituteDocument,
     InstituteGalleryImage,
-    InstituteInvitation,
     InstituteLocation,
-    InstituteMember,
     InstituteSocialLink,
 )
 from apps.institutes.permissions import (
     InstituteScopedMixin,
     IsInstituteMember,
-    IsInstituteOwner,
 )
+from apps.team.permissions import HasInstitutePermission
 from apps.training import services as training_services
 from apps.training.models import Training
 from apps.training.services import (
@@ -120,13 +111,6 @@ class RegisterVerifyOTPView(ActionAPIView):
     throttle_scope = "register_otp_verify"
 
 
-class AcceptInvitationView(CreateAPIView):
-    serializer_class = AcceptInvitationSerializer
-    permission_classes = [AllowAny]
-    authentication_classes = []
-    throttle_scope = "invitation_accept"
-
-
 class PublicInstituteViewSet(ReadOnlyViewSet):
     """Approved institutes only. A constant number of queries, whatever the page size."""
 
@@ -172,7 +156,9 @@ class PublicInstituteViewSet(ReadOnlyViewSet):
 # portal (the institute's own staff)
 class InstituteProfileView(RetrieveUpdateAPIView):
     serializer_class = InstituteProfileSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.edit"
     http_method_names = ["get", "patch", "head", "options"]
     queryset = Institute.objects.select_related("contact", "ceo").prefetch_related(
         "social_links"
@@ -188,7 +174,8 @@ class PortalCoverView(UpdateAPIView):
     """Upload (or replace) the institute's cover image: PUT multipart `cover_img`."""
 
     serializer_class = InstituteCoverSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    write_permission = "profile.edit"
     http_method_names = ["put", "head", "options"]
 
     def get_object(self):
@@ -198,7 +185,8 @@ class PortalCoverView(UpdateAPIView):
 class ResubmitView(GenericAPIView):
     """Answer an info request, or re-apply after a rejection."""
 
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    write_permission = "profile.edit"
     serializer_class = InstituteProfileSerializer
 
     def post(self, request):
@@ -210,7 +198,9 @@ class ResubmitView(GenericAPIView):
 
 class PortalLocationViewSet(InstituteScopedMixin, CreateListRetrieveUpdateViewSet):
     serializer_class = InstituteLocationSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.edit"
     lookup_value_regex = r"[0-9]+"
     http_method_names = ["get", "post", "patch", "head", "options"]
     queryset = InstituteLocation.objects.select_related(
@@ -230,14 +220,17 @@ class PortalLocationViewSet(InstituteScopedMixin, CreateListRetrieveUpdateViewSe
 
 class PortalDocumentViewSet(InstituteScopedMixin, CreateListUpdateViewSet):
     serializer_class = InstituteDocumentSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.documents"
     lookup_value_regex = r"[0-9]+"
     http_method_names = ["get", "post", "patch", "head", "options"]
     queryset = InstituteDocument.objects.order_by("-created_at", "-pk")
 
 
 class PortalDocumentDownloadView(APIView):
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
 
     def get(self, request, pk):
         return private_file_response(
@@ -251,7 +244,9 @@ class PortalDocumentDownloadView(APIView):
 
 class PortalGalleryViewSet(InstituteScopedMixin, CreateListUpdateDestroyViewSet):
     serializer_class = GalleryImageSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.edit"
     lookup_value_regex = r"[0-9]+"
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     queryset = InstituteGalleryImage.objects.order_by("position", "pk")
@@ -266,29 +261,11 @@ class PortalGalleryViewSet(InstituteScopedMixin, CreateListUpdateDestroyViewSet)
         return Response(self.get_serializer(self.get_queryset(), many=True).data)
 
 
-class PortalStaffViewSet(InstituteScopedMixin, ListViewSet, DestroyViewSet):
-    serializer_class = StaffSerializer
-    permission_classes = [IsInstituteOwner]
-    lookup_value_regex = r"[0-9]+"
-    queryset = InstituteMember.objects.select_related("user").order_by("role", "pk")
-
-    def perform_destroy(self, instance):
-        services.remove_staff(instance, by=self.request.user)
-
-
-class PortalInvitationViewSet(InstituteScopedMixin, CreateListDestroyViewSet):
-    serializer_class = InvitationSerializer
-    permission_classes = [IsInstituteOwner]
-    lookup_value_regex = r"[0-9]+"
-    queryset = InstituteInvitation.objects.order_by("-created_at", "-pk")
-
-    def perform_destroy(self, instance):
-        services.revoke_invitation(instance, by=self.request.user)
-
-
 class PortalContactView(RetrieveUpdateAPIView):
     serializer_class = InstituteContactSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.edit"
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_object(self):
@@ -302,7 +279,9 @@ class PortalContactView(RetrieveUpdateAPIView):
 
 class PortalCEOView(RetrieveUpdateDestroyAPIView):
     serializer_class = InstituteCEOSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.edit"
     http_method_names = ["get", "put", "delete", "head", "options"]
 
     def get_object(self):
@@ -316,7 +295,9 @@ class PortalCEOView(RetrieveUpdateDestroyAPIView):
 
 class PortalSocialLinkViewSet(InstituteScopedMixin, CreateListUpdateDestroyViewSet):
     serializer_class = InstituteSocialLinkSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "profile.view"
+    write_permission = "profile.edit"
     lookup_value_regex = r"[0-9]+"
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     queryset = InstituteSocialLink.objects.order_by("pk")
@@ -338,18 +319,19 @@ class InstituteActionRequiredView(RetrieveAPIView):
 
 class InstituteSummaryView(RetrieveAPIView):
     """Counts for the caller's own institute: trainings and enquiries in one call (one aggregate
-    query each). Feeds the dashboard cards and the sidebar badge."""
+    query each). Feeds the dashboard cards and the sidebar badge. A section is left out when the
+    caller's role can't view it."""
 
     serializer_class = InstituteSummarySerializer
     permission_classes = [IsInstituteMember]
 
     def get_object(self):
-        institute_id = self.request.user.membership.institute_id
-        return {
-            "trainings": training_services.institute_counts(
-                Training.objects.filter(institute_id=institute_id)
-            ),
-            "enquiries": enquiry_services.summary(
-                Enquiry.objects.filter(institute_id=institute_id)
-            ),
-        }
+        user, mine = self.request.user, {"institute_id": self.request.user.membership.institute_id}
+        summary = {}
+        if user.can("trainings.view"):
+            summary["trainings"] = training_services.institute_counts(
+                Training.objects.filter(**mine)
+            )
+        if user.can("enquiries.view"):
+            summary["enquiries"] = enquiry_services.summary(Enquiry.objects.filter(**mine))
+        return summary

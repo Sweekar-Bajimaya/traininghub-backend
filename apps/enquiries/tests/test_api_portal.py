@@ -1,5 +1,6 @@
 from rest_framework.test import APITestCase
 
+from apps.team.tests.helpers import builtin
 from apps.enquiries.constants import EnquiryStatus
 from apps.enquiries.models import Enquiry, EnquiryNote
 from apps.enquiries.tests.helpers import (
@@ -31,8 +32,7 @@ class PortalTestCase(APITestCase):
     def setUp(self):
         self.institute, self.owner, _ = approved_institute()
         self.staff = User.objects.create_user(
-            "staff@example.com", PASSWORD, full_name="Sujata M.", role=Role.INSTITUTE_STAFF
-        )
+            "staff@example.com", PASSWORD, full_name="Sujata M.", role=Role.INSTITUTE_STAFF, access_role=builtin("manager"))
         InstituteMember.objects.create(
             user=self.staff, institute=self.institute, role=MemberRole.STAFF
         )
@@ -50,7 +50,7 @@ class PortalTestCase(APITestCase):
 class AccessTests(PortalTestCase):
     def test_access_matrix(self):
         mine = make_enquiry(self.training)
-        admin = make_admin("admin@example.com", permissions=("manage_enquiries",))
+        admin = make_admin("admin@example.com", permissions=("enquiries", "reports",))
         endpoints = (
             ("get", PORTAL),
             ("get", self.url(mine)),

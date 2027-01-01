@@ -16,7 +16,8 @@ from apps.enquiries.api.v1.serializers import (
     PortalEnquirySerializer,
 )
 from apps.enquiries.models import Enquiry, EnquiryNote
-from apps.institutes.permissions import InstituteScopedMixin, IsInstituteMember
+from apps.institutes.permissions import InstituteScopedMixin
+from apps.team.permissions import HasInstitutePermission
 
 
 # public
@@ -32,7 +33,9 @@ class PortalEnquiryViewSet(InstituteScopedMixin, ListRetrieveUpdateViewSet):
     """Another institute's enquiry is a 404. PATCH changes the status (any to any) and nothing
     else; ?status= and ?training= filter, ?q= searches name, phone and email."""
 
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "enquiries.view"
+    write_permission = "enquiries.edit"
     lookup_value_regex = r"[0-9]+"
     http_method_names = ["get", "patch", "head", "options"]
     filter_backends = (DjangoFilterBackend,)
@@ -55,7 +58,9 @@ class PortalEnquiryNoteView(ListCreateAPIView):
     """The internal notes of one enquiry, newest first."""
 
     serializer_class = EnquiryNoteSerializer
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "enquiries.view"
+    write_permission = "enquiries.edit"
     pagination_class = None  # a few notes per enquiry, and the drawer shows them all
 
     @cached_property

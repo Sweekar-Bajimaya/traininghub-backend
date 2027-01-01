@@ -1,6 +1,7 @@
 import uuid
 
 from django.contrib.auth.models import AbstractUser
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models.functions import Lower
 from django.utils.translation import gettext as _
@@ -8,6 +9,8 @@ from django.utils.translation import gettext as _
 from apps.common.models.base import BaseModel
 from apps.common.utils.helpers import get_upload_path
 from apps.common.validators import validate_phone_number
+from apps.institutes.constants import MemberRole
+from apps.team.constants import PERMISSIONS, Scope
 from apps.users.constants import GENDER_CHOICES, Role
 from apps.users.manager import UserManager
 
@@ -16,60 +19,58 @@ class User(AbstractUser, BaseModel):
     username = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     first_name = None
     last_name = None
-    full_name = models.CharField(
-        _('full name'),
-        max_length=150,
-        blank=True, null=True
-    )
+    full_name = models.CharField(_("full name"), max_length=150, blank=True, null=True)
 
     email = models.EmailField(
-        _('email address'),
+        _("email address"),
         unique=True,
         error_messages={
-            'unique': _("A user with that email already exists."),
-        }
+            "unique": _("A user with that email already exists."),
+        },
     )
 
     # Below fields are optional
-    profile_picture = models.ImageField(
-        upload_to=get_upload_path,
-        blank=True
+    profile_picture = models.ImageField(upload_to=get_upload_path, blank=True)
+
+    role = models.CharField(
+        max_length=20, choices=Role.CHOICES, default=Role.INSTITUTE_STAFF
+    )
+    # What an admin or an institute's staff member may do. Empty for the Super Admin and for owners,
+    # who may do everything in their scope, and for anyone who was never given a role (nothing).
+    access_role = models.ForeignKey(
+        "team.Role",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="users",
+    )
+    # Codes this person holds on top of the role. They only add, and nobody else gets them.
+    extra_permissions = ArrayField(
+        models.CharField(max_length=40), default=list, blank=True
     )
 
-    role = models.CharField(max_length=20, choices=Role.CHOICES, default=Role.INSTITUTE_STAFF)
-
     phone_number = models.CharField(
-        _('phone number'),
+        _("phone number"),
         null=True,
         blank=True,
         validators=[validate_phone_number],
         max_length=25,
         error_messages={
-            'unique': _("A user with that phone number already exists."),
+            "unique": _("A user with that phone number already exists."),
         },
-        unique=True
+        unique=True,
     )
     gender = models.CharField(
-        max_length=20,
-        choices=GENDER_CHOICES,
-        blank=True, null=True
+        max_length=20, choices=GENDER_CHOICES, blank=True, null=True
     )
 
     objects = UserManager()
 
-    EMAIL_FIELD = 'email'
-    USERNAME_FIELD = 'email'
+    EMAIL_FIELD = "email"
+    USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
 
     class Meta:
-        permissions = [
-            ("manage_enquiries", "Can handle enquiries"),
-            ("manage_account_status", "Can activate/suspend accounts"),
-            ("manage_institutes", "Can review institutes"),
-            ("manage_trainings", "Can review trainings"),
-            ("manage_categories", "Can manage categories and locations"),
-            ("manage_admins", "Can manage admin users"),
-        ]
         constraints = [
             models.UniqueConstraint(
                 Lower("email"),
@@ -98,7 +99,9 @@ class User(AbstractUser, BaseModel):
             ),
         ]
         indexes = [
-            models.Index(fields=["role", "is_active"], name="users_user_role_active_idx"),
+            models.Index(
+                fields=["role", "is_active"], name="users_user_role_active_idx"
+            ),
         ]
 
     def __str__(self):
@@ -121,3 +124,25 @@ class User(AbstractUser, BaseModel):
     def is_platform_admin(self):
         return self.role in (Role.SUPER_ADMIN, Role.ADMIN)
 
+    @property
+    def is_team_lead(self):
+        """The Super Admin, or the owner of an institute."""
+        if self.is_platform_admin:
+            return self.is_super_admin
+        membership = getattr(self, "membership", None)
+        return membership is not None and membership.role == MemberRole.OWNER
+
+    @property
+    def role_permissions(self):
+        return self.access_role.permissions if self.access_role else []
+
+    @property
+    def permission_codes(self):
+        scope = Scope.PLATFORM if self.is_platform_admin else Scope.INSTITUTE
+        if self.is_team_lead:
+            return PERMISSIONS[scope]
+        held = {*self.role_permissions, *self.extra_permissions}
+        return tuple(code for code in PERMISSIONS[scope] if code in held)
+
+    def can(self, code):
+        return code in self.permission_codes

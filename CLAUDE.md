@@ -56,12 +56,12 @@ or an open question gets answered. Rules:
   enquiry is refused when registration has closed (`training.services.registration_open_q`) or the seats are full. One
   open enquiry per phone number and training; 3 a day per phone number. Notes are internal. No preferred-location field.
   The institute's staff are notified of a new enquiry, a converted one and the milestones (see Notifications below;
-  the no-alert decision of 2026-10-10 was reversed on 2026-11-18). Admins only read: `admin/enquiries/` (`users.manage_enquiries`)
+  the no-alert decision of 2026-10-10 was reversed on 2026-11-18). Admins only read: `admin/enquiries/` (`enquiries.view`)
   lists every institute's enquiries and counts them; only the institute's own staff change a status or add a note.
 - Notifications (`apps/notification`, decided 2026-11-18): two audiences. The institute's staff (owner and staff) get
   in-app and email; admins get in-app only, except the welcome note for a new admin, which is also emailed (email for another admin event is
   one registry entry plus a template). An admin audience is
-  `users.services.admins_with_permission("manage_x")`: the admins holding that permission plus the Super Admin. Enquirers
+  `users.services.admins_with_permission("area.code")`: the admins holding that code plus the Super Admin. Enquirers
   are never notified (no email, no SMS). Events (`notification/constants.py::EventType`): an institute status change, a
   rejected document, a training submitted / approved / rejected / sent back for changes, a new enquiry or interest, an
   enquiry set to `CONVERTED` (the other staff, not the person who changed it) and per-training milestones (10 / 25 / 50 / 100
@@ -78,7 +78,7 @@ or an open question gets answered. Rules:
   the enquiry **trend** takes `?period=` (`last-7-days`, `last-month`, `this-month`, `last-90-days`; default `last-month`) and
   `?interval=day|week` (default `day`, `week` for 90 days); the cards, the breakdowns and the tables are all-time. "This week" is
   the rolling last 7 days against the 7 before. The conversion rate is a snapshot (enquiries currently `CONVERTED`: there is no
-  status history). Admin reports need `users.manage_enquiries`; the portal's are for institute members and see only their own
+  status history). Admin reports need `reports.view`; the portal's are for institute members and see only their own
   institute. Page views (built 2026-12-03): the browser calls `POST analytics/views/` when a training page opens, and a visitor
   counts once a day per training (`TrainingViewDaily`, a count only); they fill the portal's `page_views`, per-training `views`
   and `enquiry_rate`. Not built: enquiries by location, the Users/Visitors section, "interested users", "Avg per live training"
@@ -87,8 +87,8 @@ or an open question gets answered. Rules:
   list, newest first (`?limit=`, default 5, at most 20), with `counts` per kind that the limit does not cut. It holds the institutes in
   `PENDING` (new, or resubmitted after an info request or a rejection), the approved institutes whose owner uploaded a rejected document
   again (`RE_UPLOADED`), and the `SUBMITTED` trainings (new, resubmitted after changes were requested, or a live training that was
-  edited). An `INFO_REQUESTED` institute is not in it: it waits for the owner. Institute items need `users.manage_institutes` and
-  trainings `users.manage_trainings`. The admin notifications stay the event feed ("Recent activity"); they are not the queue.
+  edited). An `INFO_REQUESTED` institute is not in it: it waits for the owner. Institute items need `institutes.view` and
+  trainings `trainings.view`. The admin notifications stay the event feed ("Recent activity"); they are not the queue.
 - Admins act on behalf of an institute (`apps/control_panel/services.py`, built 2026-12-30): they edit its whole profile (not the owner's
   login email), upload or replace documents, and add, edit and submit trainings. Each wrapper calls the same service the portal uses, writes an
   `InstituteAdminLog` row (append only: action, detail, who) and notifies the institute's staff. A document an admin uploads is `VERIFIED` at
@@ -98,11 +98,13 @@ or an open question gets answered. Rules:
   `INFO_REQUESTED` or `REJECTED` institute back to `PENDING` without telling the admins.
 - Learner **Applications** (approve/reject/capacity) are phase 2 - keep the schema open to them.
 - Providers are verified **Institutes** only; an Institute has several staff users (owner + staff; the owner
-  can invite more) and **several locations** (its offices; a training's venue is separate, see below).
+  invites more) and **several locations** (its offices; a training's venue is separate, see below).
 - Roles: `SUPER_ADMIN` (exactly one), `ADMIN`, `INSTITUTE_STAFF` (`apps/users/constants.py::Role`).
-  The Super Admin sets a new admin's initial password. A Super Admin grants
-  admins limited rights via Django permissions on `User.Meta.permissions` (`users.manage_*`), checked with
-  `has_perm`. `GRANTABLE_PERMISSIONS` excludes `manage_admins`.
+  Admins and institute staff are invited by email (`team/invitations/`). The Super Admin and each institute's owner hold
+  every permission and manage their own team. Everybody else has one role (`User.access_role`, a list of codes such as
+  `trainings.edit`) and may have extra codes of their own (`User.extra_permissions`). Codes are in `apps/team/constants.py`.
+  A new view sets `HasPlatformPermission` or `HasInstitutePermission` and names its codes; a new code goes there and in
+  the frontend's `lib/permissions.ts`.
 - Training mode: `PHYSICAL`, `ONLINE`. A training has one venue, `TrainingLocation` (`training.venue`, API key `venue`): a
   physical training takes a municipality (any active one, not tied to the institute's offices) plus an address, an online
   one takes only an address text (the platform or a link) and no municipality. Create requires a venue; an edit checks it
@@ -198,18 +200,18 @@ apps/
                           `control_panel`); starter categories in
                           `common/data/categories.json`, loaded by `load_categories`; `signals.py` clears the
                           tree caches
-  users/                  custom User (email login), roles/permissions, JWT auth, `services.py` (admin
-                          create/update, suspend, password change, one-time codes: `send_otp`, `verify_otp`,
+  team/                   roles and permissions for both portals: `constants.py` (the codes), `Role`, `TeamLog`, `permissions.py`,
+                          `services.py` (roles, members, extra permissions, invitations), API under `team/`
+  users/                  custom User (email login, `access_role`, `extra_permissions`, `can()`), JWT auth, `services.py` (suspend, password change, one-time codes: `send_otp`, `verify_otp`,
                           `consume_otp`, plus `send_password_reset_otp` and the institute-registration pair
                           `send_registration_otp` / `verify_registration_otp`; cache only; `reset_password` uses
                           a reset code up and calls `change_password`), `tasks.py` (OTP and "password changed"
                           emails), API under `user/` (auth/, me/, users/{id}/status/,
-                          auth/otp/{send,verify}/ and auth/password/reset/ for a forgotten password; the admin-team
-                          API is in `control_panel`),
+                          auth/otp/{send,verify}/ and auth/password/reset/ for a forgotten password; the team
+                          API is in `team`),
                           management command `generate_rsa_keys`;
                           also owns the registration OTP serializers that `institute/register/send-otp|verify-otp/` use;
-                          `services.admins_with_permission` resolves the admin recipients of a notification, and `create_admin`
-                          notifies the new admin
+                          `services.admins_with_permission` resolves the admin recipients of a notification
   training/               `Training`, `TrainingDetail` (overview, eligibility, certification, skills, target audience) and `TrainingContact`
                           (one row each, created with the training; the API still shows them as flat fields),
                           `TrainingLocation` (the venue, one row), `TrainingSession` (weekly slot), `TrainingModule`, `LearningOutcome` (modules and outcomes keep
@@ -234,10 +236,10 @@ apps/
                           and `training` imports `faq.services` and `faq.api.v1.serializers`, so `faq` must never import
                           `training.services` or the training serializers (a cycle). FAQs do not feed the search vector
   institutes/             Institute, members, invitations, documents, locations, gallery, contact, CEO, social links, `InstituteStatusLog` (one row per status change), `InstituteAdminLog` (one row per thing an admin did on its behalf); `services.py` (status
-                          workflow, registration, locations, documents, gallery, staff invitations), `tasks.py`
+                          workflow, registration, locations, documents, gallery), `tasks.py`
                           (invitation email), private `storage.py`; APIs: public `institutes/`, portal `institute/`
                           (register, `register/send-otp/`, `register/verify-otp/`, profile, cover-image, contact, ceo,
-                          social-links, locations, documents, gallery, staff, invitations, resubmit, action-required,
+                          social-links, locations, documents, gallery, resubmit, action-required,
                           `summary/`: the counts of the institute's trainings and enquiries, one nested answer, from the
                           `training` and `enquiries` services); the admin review API and the activity timeline are in `control_panel`.
                           `InstituteDocument.reason` holds the admin's rejection reason. `services.staff_users` resolves an
@@ -273,18 +275,17 @@ apps/
   control_panel/          the one home of the admin API, served under `admin/`. No models. `services.py` holds only what an admin does on an
                           institute's behalf (each wraps the owning app's service, logs it and notifies the staff). `api/v1/` is flat for now: one
                           `serializers.py`, `views.py`, `urls.py`, `filters.py` and `selectors.py` (read-only queries that join several apps, today the institute activity timeline and the review queue, plus `pending_documents_count`, a subquery the institutes list and the queue share; split them per resource if they
-                          grow). Groups: `users/admins/` (`users.manage_admins`; Super Admin only, no DELETE),
-                          `categories/` (`users.manage_categories`, no DELETE), `institutes/` (review actions, document
+                          grow). Groups: `categories/` (`categories.view` / `.edit`, no DELETE), `institutes/` (review actions, document
                           review and download, `{slug}/activity/`: the review timeline; on its behalf: `PATCH {slug}/`, `{slug}/images/`,
-                          `{slug}/gallery/`, `{slug}/documents/` (POST), `{slug}/documents/{id}/file/`, `{slug}/resubmit/`; `users.manage_institutes`),
+                          `{slug}/gallery/`, `{slug}/documents/` (POST), `{slug}/documents/{id}/file/`, `{slug}/resubmit/`; `institutes.view` / `.edit` / `.review` / `.suspend`),
                           `trainings/` (approve, request-changes, reject, and `PATCH {slug}/` to feature or un-feature; on an institute's behalf:
-                          POST, `{slug}/content/`, `{slug}/cover/`, `{slug}/publish/`, `{slug}/submit/`; `users.manage_trainings`), `enquiries/` (list and `summary/` only, read-only, `?period=` keeps the enquiries created in a report period; `users.manage_enquiries`);
-                          `GET admin/` lists the five. Also `reports/` (`summary/`, `trend/`, `breakdown/`, `institutes/`, `periods/`; read-only,
-                          from `analytics.selectors`; `users.manage_enquiries`), `dashboard/review-queue/` (the dashboard's "Needs your review" list,
-                          from `selectors.review_queue`; institute items need `users.manage_institutes`, trainings `users.manage_trainings`) and
+                          POST, `{slug}/content/`, `{slug}/cover/`, `{slug}/publish/`, `{slug}/submit/`; `trainings.view` / `.edit` / `.review`), `enquiries/` (list and `summary/` only, read-only, `?period=` keeps the enquiries created in a report period; `enquiries.view`);
+                          `GET admin/` lists the four. Also `reports/` (`summary/`, `trend/`, `breakdown/`, `institutes/`, `periods/`; read-only,
+                          from `analytics.selectors`; `reports.view`), `dashboard/review-queue/` (the dashboard's "Needs your review" list,
+                          from `selectors.review_queue`; institute items need `institutes.view`, trainings `trainings.view`) and
                           `dashboard/summary/`, plain `path`s so not in that list: the
                           console's cards for institutes, trainings and enquiries in one call, a section per permission
-                          (`HasAnyPlatformPermission`; a section the caller may not see is left out), from each app's
+                          (open to every admin; a section the caller may not see is left out), from each app's
                           `services.admin_counts`. List and detail rows carry annotated counts, each a correlated `COUNT` subquery on
                           the viewset's queryset (`_count_of` in `views.py`: no join fan-out, no query per row): `categories/`
                           `live_trainings_count` (`APPROVED` trainings of `APPROVED` institutes in the category or its
@@ -331,7 +332,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
 | dev server | `python manage.py runserver` |
 | list URLs and their views | `DEBUG=true python manage.py show_urls` (django-extensions: `DEBUG` must be in the process environment, because `settings/__init__.py` imports `base` before `env.py` can set it; filter with `grep institute/trainings`) |
 | task worker | `python manage.py qcluster` (needs Redis); without it, staff invitation emails, one-time-code emails, "password changed" emails, notification emails and search-vector refreshes (institute rename, category rename or move) stay queued; it does not reload code, so restart it after changing a task or a service it calls |
-| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/users/admins/`, `admin/enquiries/`, `admin/dashboard/summary/`, `admin/dashboard/review-queue/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts, the page-view beacon); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
+| tests | `python manage.py test` - `apps/users/tests.py` (User constraints, users API, one-time codes) `apps/app_key/tests.py` (the key permission, its cache and revocation, the CORS header) `apps/common/tests/` (Location and Category constraints, loaders, locations and categories API), `apps/control_panel/tests.py` (admin API root, `admin/enquiries/`, `admin/dashboard/summary/`, `admin/dashboard/review-queue/`; the rest of the admin API is tested with its resource), `apps/institutes/tests/` (constraints, services, registration and its email verification, public / admin / portal API, end-to-end journey) `apps/training/tests/` (constraints, services and workflow, search, public / portal / admin API, lifecycle, query counts, the categories and training modes on the public institute detail), `apps/team/tests/` (roles, members, extra permissions, invitations, that every view names a permission), `apps/enquiries/tests/` and `apps/notification/tests/` (the notify service, the inbox API, one file per group of events, the purge), `apps/analytics/tests/` (the period maths, the selectors, the admin and portal report APIs, query counts, the page-view beacon); needs Postgres where the test DB can be created, and Redis for throttling and the tree caches (a test run uses its own Redis database, so it leaves the dev server's codes alone) |
 | lint / typecheck | unverified - pylint is in dev.txt but there is no config |
 | query the knowledge graph | `graphify query "<symbol or phrase>"`, `graphify explain "<name>"`, `graphify path "<A>" "<B>" --undirected`. `query` matches keywords ("which tests cover X" also hits anything named `cover`), so name the symbol; `path` is directed by default and finds nothing for most pairs without `--undirected` |
 | refresh the knowledge graph | `graphify update .` after code changes (code only, no LLM, no API key). After a docs change run `/graphify --update` in Claude Code. For a full rebuild first delete `graph.json`, `graph.html`, `GRAPH_REPORT.md` and `manifest.json` in `graphify-out/` (keep `cache/`, so unchanged docs are not read again), then run `/graphify .`; otherwise the shrink guard refuses to write a smaller graph. graphify is installed on the machine (`uv tool`), it is not in `requirements/` |
@@ -368,7 +369,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   `ModelChoiceFilter`, which runs an extra query per request to check that the row exists.
 - Institute-scoped views mix in `InstituteScopedMixin` and use `IsInstituteMember` / `IsInstituteOwner`
   (`apps/institutes/permissions.py`): the queryset is filtered to the caller's institute, so another institute's row is a
-  404, not a 403. Staff can do everything except manage staff and invitations (owner only).
+  404, not a 403. What a member may do comes from their role and extras (`HasInstitutePermission`); only the owner manages the team.
 - Read settings with `from django.conf import settings`, never `from config import settings` (the raw module ignores
   `override_settings`). In tests clear throttles with `cache.delete_pattern("throttle_*")`, never `cache.clear()`: if
   `REDIS_TEST_URL` points at the dev database, that would also wipe the django-q broker.
@@ -532,7 +533,7 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   (never use `|safe`), and the registry's `email_subject` keeps the name out of subjects. `Event.render` cuts the title to 200
   and the body to 500 characters, the column sizes; `Notification.type` is `varchar(50)`, so keep event types short.
 - **Tests for notifications:** `TestCase` does not run `transaction.on_commit` callbacks, so a test that checks the email queue
-  uses `captureOnCommitCallbacks(execute=True)` and mocks `apps.notification.services.async_task`. `create_admin` and the
+  uses `captureOnCommitCallbacks(execute=True)` and mocks `apps.notification.services.async_task`. The
   review, registration and enquiry services now write notification rows, so a test that counts notifications filters by type.
 - **Reports are all-time except the trend** (`apps/analytics`). `admin_summary`'s `total` equals the dashboard's `enquiries.total`
   (both count every enquiry); a number that must follow the period goes through `selectors.enquiry_trend` or
@@ -543,9 +544,8 @@ Run through the venv (`source .venv/bin/activate`, or prefix `.venv/bin/python`)
   `created_at__gte` and `__lt`) and the trend counts by local day (`TruncDate` uses Asia/Kathmandu), so use `timezone.localdate()` and
   pass `today=` in tests. `apps.common.utils.helpers.get_today()` is `timezone.now().astimezone().date()`, which is the server's OS
   timezone, not Kathmandu: never use it for reports.
-- **The profile's `permissions` list is only the explicit grants** (`ProfileSerializer.get_permissions`). The Super Admin passes
-  `has_perm` through `is_superuser`, so its list can be empty: a frontend that hides a report by that list must treat `SUPER_ADMIN` as
-  having every permission.
+- **The profile's `permissions` list is every code the person holds** (role and extras together; all of them for the Super
+  Admin and for an owner). `is_team_lead` says who manages the team.
 - **Page views are written only through `analytics.services.record_view`.** It counts a visitor once per training per Nepal day:
   `cache.add` of a Redis key (`analytics_view_<training id>_<sha256 of SECRET_KEY, the day, the address and the user agent>`, 24 hours)
   decides, so the visitor is never stored, and the count is added to the day's `TrainingViewDaily` row with an atomic `F()` update (an

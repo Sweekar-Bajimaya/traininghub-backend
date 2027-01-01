@@ -9,6 +9,7 @@ from rest_framework_simplejwt.views import (
 
 from apps.common.throttling import IdentityScopedRateThrottle
 from apps.common.viewsets import ActionAPIView
+from apps.team.permissions import HasPlatformPermission
 from apps.users.api.v1.serializers import (
     LoginSerializer,
     PasswordChangeSerializer,
@@ -18,7 +19,6 @@ from apps.users.api.v1.serializers import (
     UpdateStatusSerializer,
     VerifyOTPSerializer,
 )
-from apps.users.permissions import HasPlatformPermission
 
 User = get_user_model()
 
@@ -67,7 +67,7 @@ class PasswordResetView(ActionAPIView):
 
 class UserStatusView(UpdateAPIView):
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_account_status"
+    write_permission = "accounts.suspend"
     queryset = User.objects.all()
     serializer_class = UpdateStatusSerializer
     http_method_names = ["patch"]

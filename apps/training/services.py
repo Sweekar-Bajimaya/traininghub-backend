@@ -292,7 +292,7 @@ def _notify_review_requested(training, *, action):
     institute = training.institute
     notification_services.notify(
         EventType.TRAINING_SUBMITTED,
-        recipients=institute_services.staff_users(institute),
+        recipients=institute_services.staff_users(institute, permission="trainings.view"),
         payload={
             "training_title": training.title,
             "training_slug": training.slug,
@@ -301,7 +301,7 @@ def _notify_review_requested(training, *, action):
     )
     notification_services.notify(
         EventType.ADMIN_TRAINING_REVIEW,
-        recipients=user_services.admins_with_permission("manage_trainings"),
+        recipients=user_services.admins_with_permission("trainings.review"),
         payload={
             "institute_name": institute.name,
             "institute_slug": institute.slug,
@@ -315,7 +315,9 @@ def _notify_review_requested(training, *, action):
 def _notify_outcome(training, event, **extra):
     notification_services.notify(
         event,
-        recipients=institute_services.staff_users(training.institute),
+        recipients=institute_services.staff_users(
+            training.institute, permission="trainings.view"
+        ),
         payload={
             "training_title": training.title,
             "training_slug": training.slug,

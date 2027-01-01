@@ -233,18 +233,18 @@ def _training_items(limit):
 
 
 def review_queue(user, limit=REVIEW_QUEUE_DEFAULT_LIMIT):
-    """What waits for an admin, newest first. Institute items need `manage_institutes` and trainings
-    `manage_trainings`; a kind the caller may not see is left out of the items and of `counts`.
+    """What waits for an admin, newest first. Institute items need `institutes.view` and trainings
+    `trainings.view`; a kind the caller may not see is left out of the items and of `counts`.
     `counts` is not cut by `limit` and uses the cards' own definitions (`admin_counts`), so the two
     always agree. The top `limit` of each kind is enough: the overall top `limit` is inside it."""
     counts, items = {}, []
-    if user.has_perm("users.manage_institutes"):
+    if user.can("institutes.view"):
         counts["institutes"] = institute_services.admin_counts(Institute.objects.all())[
             "pending"
         ]
         counts["documents"] = _reuploaded_documents().count()
         items += _institute_items(limit) + _document_items(limit)
-    if user.has_perm("users.manage_trainings"):
+    if user.can("trainings.view"):
         counts["trainings"] = training_services.admin_counts(Training.objects.all())[
             "pending_review"
         ]

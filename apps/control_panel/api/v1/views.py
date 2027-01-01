@@ -59,7 +59,6 @@ from apps.control_panel.api.v1.serializers import (
     AdminInstituteSerializer,
     AdminReportSummarySerializer,
     AdminReviewQueueSerializer,
-    AdminSerializer,
     AdminTrainingContentSerializer,
     AdminTrainingCoverSerializer,
     AdminTrainingFeaturedSerializer,
@@ -82,12 +81,12 @@ from apps.institutes.models import (
     InstituteLocation,
     InstituteMember,
 )
+from apps.team.permissions import HasPlatformPermission
 from apps.training import services as training_services
 from apps.training.api.v1.views import with_content
 from apps.training.constants import TrainingStatus
 from apps.training.models import Training
-from apps.users.constants import Role
-from apps.users.permissions import HasAnyPlatformPermission, HasPlatformPermission
+from apps.users.permissions import IsPlatformAdmin
 
 User = get_user_model()
 
@@ -130,29 +129,24 @@ def _enquiries_of_training():
 # dashboard
 class AdminDashboardSummaryView(RetrieveAPIView):
     """The admin dashboard's cards in one call: `institutes`, `trainings` and `enquiries`, each with
-    its own counts, unfiltered. A section is left out when the caller lacks its permission, and an
-    admin with none of the three gets 403. One aggregate query per section."""
+    its own counts, unfiltered. A section is left out when the caller's role can't view it, so an
+    admin with none of the three gets an empty answer. One aggregate query per section."""
 
     serializer_class = AdminDashboardSummarySerializer
-    permission_classes = [HasAnyPlatformPermission]
-    required_permissions = (
-        "users.manage_institutes",
-        "users.manage_trainings",
-        "users.manage_enquiries",
-    )
+    permission_classes = [IsPlatformAdmin]
 
     def get_object(self):
         user = self.request.user
         summary = {}
-        if user.has_perm("users.manage_institutes"):
+        if user.can("institutes.view"):
             summary["institutes"] = institute_services.admin_counts(
                 Institute.objects.all()
             )
-        if user.has_perm("users.manage_trainings"):
+        if user.can("trainings.view"):
             summary["trainings"] = training_services.admin_counts(
                 Training.objects.all()
             )
-        if user.has_perm("users.manage_enquiries"):
+        if user.can("enquiries.view"):
             summary["enquiries"] = enquiry_services.admin_counts(Enquiry.objects.all())
         return summary
 
@@ -161,31 +155,15 @@ class AdminReviewQueueView(RetrieveAPIView):
     """The dashboard's "Needs your review" list: institutes waiting for approval (new or resubmitted),
     approved institutes whose owner uploaded a rejected document again, and submitted trainings,
     newest first. `?limit=` (default 5, at most 20) cuts the list, not `counts`. A kind is left
-    out when the caller lacks its permission; an admin with neither gets 403. Not cached."""
+    out when the caller's role can't view it. Not cached."""
 
     serializer_class = AdminReviewQueueSerializer
-    permission_classes = [HasAnyPlatformPermission]
-    required_permissions = ("users.manage_institutes", "users.manage_trainings")
+    permission_classes = [IsPlatformAdmin]
 
     def get_object(self):
         query = ReviewQueueQuerySerializer(data=self.request.query_params)
         query.is_valid(raise_exception=True)
         return selectors.review_queue(self.request.user, **query.validated_data)
-
-
-# admins
-class AdminViewSet(CreateListRetrieveUpdateViewSet):
-    """Super Admin only. No DELETE: suspend through user/users/{id}/status/."""
-
-    serializer_class = AdminSerializer
-    permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_admins"
-    queryset = (
-        User.objects.filter(role=Role.ADMIN)
-        .prefetch_related("user_permissions")
-        .order_by("-created_at", "-pk")
-    )
-    http_method_names = ["get", "post", "patch", "head", "options"]
 
 
 # categories
@@ -194,7 +172,8 @@ class AdminCategoryViewSet(CreateListRetrieveUpdateViewSet):
 
     serializer_class = AdminCategorySerializer
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_categories"
+    read_permission = "categories.view"
+    write_permission = "categories.edit"
     lookup_field = "slug"
     lookup_value_regex = r"[-a-zA-Z0-9_]+"
     http_method_names = ["get", "post", "patch", "head", "options"]
@@ -277,7 +256,17 @@ class AdminInstituteViewSet(ReadOnlyViewSet):
     PATCH {slug}/ edits the institute on its behalf, PATCH {slug}/images/ its images."""
 
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_institutes"
+    read_permission = "institutes.view"
+    action_permissions = {
+        "partial_update": "institutes.edit",
+        "images": "institutes.edit",
+        "resubmit": "institutes.edit",
+        "approve": "institutes.review",
+        "reject": "institutes.review",
+        "request_info": "institutes.review",
+        "suspend": "institutes.suspend",
+        "reinstate": "institutes.suspend",
+    }
     lookup_field = "slug"
     lookup_value_regex = r"[-a-zA-Z0-9_]+"
     filter_backends = (DjangoFilterBackend, SearchFilter, StableOrderingFilter)
@@ -444,7 +433,8 @@ class InstituteChildMixin:
     """For the rows of one institute, named by `institute_slug` in the URL."""
 
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_institutes"
+    read_permission = "institutes.view"
+    write_permission = "institutes.edit"
 
     def get_institute(self):
         return get_object_or_404(Institute, slug=self.kwargs["institute_slug"])
@@ -499,7 +489,7 @@ class AdminGalleryViewSet(InstituteChildMixin, CreateListUpdateDestroyViewSet):
 
 class AdminDocumentView(GenericAPIView):
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_institutes"
+    write_permission = "institutes.review"
     serializer_class = DocumentReviewSerializer
     queryset = (
         InstituteDocument.objects.none()
@@ -526,7 +516,7 @@ class AdminDocumentView(GenericAPIView):
 
 class AdminDocumentDownloadView(APIView):
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_institutes"
+    read_permission = "institutes.view"
 
     def get(self, request, institute_slug, pk):
         return private_file_response(
@@ -541,7 +531,18 @@ class AdminTrainingViewSet(ReadOnlyViewSet):
     its image, {slug}/publish/ puts an admin's draft live, {slug}/submit/ sends any other to review."""
 
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_trainings"
+    read_permission = "trainings.view"
+    action_permissions = {
+        "create": "trainings.edit",
+        "content": "trainings.edit",
+        "cover": "trainings.edit",
+        "publish": "trainings.edit",
+        "submit": "trainings.edit",
+        "partial_update": "trainings.review",
+        "approve": "trainings.review",
+        "request_changes": "trainings.review",
+        "reject": "trainings.review",
+    }
     lookup_field = "slug"
     lookup_value_regex = r"[-a-zA-Z0-9_]+"
     http_method_names = ["get", "post", "patch", "head", "options"]
@@ -656,7 +657,7 @@ class AdminEnquiryViewSet(ListViewSet):
 
     serializer_class = AdminEnquiryListSerializer
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_enquiries"
+    read_permission = "enquiries.view"
     filter_backends = (DjangoFilterBackend, SearchFilter)
     filterset_class = AdminEnquiryFilter
     search_fields = ("name", "training__title", "institute__name")
@@ -674,10 +675,10 @@ class AdminEnquiryViewSet(ListViewSet):
 
 # reports
 class ReportAccess:
-    """Every report: admins with `manage_enquiries`, reading every institute's enquiries."""
+    """Every report: admins with `reports.view`, reading every institute's enquiries."""
 
     permission_classes = [HasPlatformPermission]
-    required_permission = "users.manage_enquiries"
+    read_permission = "reports.view"
 
     def get_enquiries(self):
         return Enquiry.objects.all()

@@ -177,6 +177,6 @@ class EnforcedEndpointTests(TestCase):
                 self.assertEqual(self.client.get(url).status_code, 200)
 
     def test_the_other_anonymous_posts_are_not_gated(self):
-        for url in ("/api/v1/institute/invitations/accept/", "/api/v1/user/auth/login/"):
+        for url in ("/api/v1/team/invitations/accept/", "/api/v1/user/auth/login/"):
             with self.subTest(url=url):
                 self.assertNotEqual(self.client.post(url, {}, format="json").status_code, 403)

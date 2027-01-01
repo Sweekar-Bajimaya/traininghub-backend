@@ -1,5 +1,4 @@
 from django.contrib.auth import get_user_model
-from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
 from apps.common.api.v1.serializers import (
@@ -16,9 +15,7 @@ from apps.institutes.models import (
     InstituteContact,
     InstituteDocument,
     InstituteGalleryImage,
-    InstituteInvitation,
     InstituteLocation,
-    InstituteMember,
     InstituteSocialLink,
 )
 from apps.users.api.v1.serializers import (
@@ -408,46 +405,6 @@ class GalleryReorderSerializer(serializers.Serializer):
     ids = serializers.ListField(child=serializers.IntegerField(), allow_empty=False)
 
 
-class StaffSerializer(DynamicFieldsModelSerializer):
-    email = serializers.EmailField(source="user.email", read_only=True)
-    full_name = serializers.CharField(source="user.full_name", read_only=True)
-
-    class Meta:
-        model = InstituteMember
-        fields = ("id", "email", "full_name", "role", "created_at")
-
-
-class InvitationSerializer(DynamicFieldsModelSerializer):
-    class Meta:
-        model = InstituteInvitation
-        fields = ("id", "email", "role", "status", "expires_at", "created_at")
-        # the token is never returned
-        read_only_fields = ("id", "role", "status", "expires_at", "created_at")
-
-    def create(self, validated_data):
-        return services.invite(
-            institute=self.request.user.membership.institute,
-            email=validated_data["email"],
-            by=self.request.user,
-        )
-
-
-class AcceptInvitationSerializer(serializers.Serializer):
-    token = serializers.CharField(write_only=True)
-    full_name = serializers.CharField(max_length=150, write_only=True)
-    password = serializers.CharField(write_only=True)
-
-    def validate_password(self, value):
-        validate_password(value)
-        return value
-
-    def create(self, validated_data):
-        return services.accept_invitation(**validated_data)
-
-    def to_representation(self, instance):
-        return {"email": instance.email}
-
-
 class TrainingCountsSerializer(serializers.Serializer):
     total = serializers.IntegerField()
     active = serializers.IntegerField()
@@ -464,5 +421,5 @@ class EnquiryCountsSerializer(serializers.Serializer):
 class InstituteSummarySerializer(serializers.Serializer):
     """The portal dashboard's counts for the caller's own institute."""
 
-    trainings = TrainingCountsSerializer()
-    enquiries = EnquiryCountsSerializer()
+    trainings = TrainingCountsSerializer(required=False)
+    enquiries = EnquiryCountsSerializer(required=False)

@@ -7,7 +7,8 @@ from rest_framework.response import Response
 
 from apps.common.viewsets import CustomModelViewSet, ReadOnlyViewSet
 from apps.institutes.constants import InstituteStatus
-from apps.institutes.permissions import InstituteScopedMixin, IsInstituteMember
+from apps.institutes.permissions import InstituteScopedMixin
+from apps.team.permissions import HasInstitutePermission
 from apps.training import services
 from apps.training.api.v1.filters import TrainingFilter
 from apps.training.api.v1.serializers import (
@@ -108,10 +109,22 @@ def transition(service):
 
 
 class PortalTrainingViewSet(InstituteScopedMixin, CustomModelViewSet):
-    """Staff and the owner can do everything here; another institute's training is a 404.
+    """What a member may do follows the role; another institute's training is a 404.
     PATCH on an approved or unpublished training sends it back to review."""
 
-    permission_classes = [IsInstituteMember]
+    permission_classes = [HasInstitutePermission]
+    read_permission = "trainings.view"
+    action_permissions = {
+        "create": "trainings.edit",
+        "partial_update": "trainings.edit",
+        "cover": "trainings.edit",
+        "submit": "trainings.publish",
+        "withdraw": "trainings.publish",
+        "unpublish": "trainings.publish",
+        "republish": "trainings.publish",
+        "cancel": "trainings.publish",
+        "destroy": "trainings.delete",
+    }
     lookup_field = "slug"
     lookup_value_regex = r"[-a-zA-Z0-9_]+"
     http_method_names = ["get", "post", "patch", "delete", "head", "options"]

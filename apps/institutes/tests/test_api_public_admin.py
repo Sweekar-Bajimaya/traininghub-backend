@@ -5,6 +5,7 @@ from django.core import mail
 from django.utils.module_loading import import_string
 from rest_framework.test import APITestCase
 
+from apps.team.tests.helpers import create_admin
 from apps.institutes import services
 from apps.institutes.constants import InstituteStatus
 from apps.institutes.models import (
@@ -714,12 +715,12 @@ class AdminApiTests(TempMediaMixin, APITestCase):
     def setUp(self):
         super().setUp()
         self.super_admin = User.objects.create_superuser("root@example.com", PASSWORD)
-        self.reviewer = self.admin_with(["manage_institutes"], "reviewer@example.com")
+        self.reviewer = self.admin_with(["institutes"], "reviewer@example.com")
         self.municipality = make_municipality()
         self.institute, self.owner = make_institute()
 
     def admin_with(self, permissions, email):
-        admin = user_services.create_admin(
+        admin = create_admin(
             email=email, password=PASSWORD, full_name="Admin", permissions=permissions
         )
         return User.objects.get(pk=admin.pk)  # fresh instance: permissions are cached per object
@@ -734,7 +735,7 @@ class AdminApiTests(TempMediaMixin, APITestCase):
 
     def test_access_matrix(self):
         staff = self.owner
-        other_admin = self.admin_with(["manage_enquiries"], "other@example.com")
+        other_admin = self.admin_with(["enquiries", "reports"], "other@example.com")
         cases = (
             (None, 401),
             (staff, 403),

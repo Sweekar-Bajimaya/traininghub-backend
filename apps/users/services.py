@@ -1,7 +1,6 @@
 import secrets
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import send_mail
@@ -15,10 +14,7 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 
 from apps.common.exceptions import TooManyRequests
-from apps.notification import services as notification_services
-from apps.notification.constants import EventType
 from apps.users.constants import (
-    GRANTABLE_PERMISSIONS,
     OTP_COOLDOWN_SECONDS,
     OTP_LENGTH,
     OTP_MAX_ATTEMPTS,
@@ -30,60 +26,11 @@ from apps.users.constants import (
 User = get_user_model()
 
 
-def _set_permissions(admin, codenames):
-    codenames = set(codenames)
-    invalid = codenames - set(GRANTABLE_PERMISSIONS)
-    if invalid:
-        raise ValidationError({"permissions": f"Not grantable: {sorted(invalid)}"})
-
-    admin.user_permissions.set(
-        Permission.objects.filter(
-            content_type__app_label="users", codename__in=codenames
-        )
-    )
-
-
 def _revoke_refresh_tokens(user):
     tokens = OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True)
     BlacklistedToken.objects.bulk_create(
         [BlacklistedToken(token=t) for t in tokens], ignore_conflicts=True
     )
-
-
-@transaction.atomic
-def create_admin(*, email, password, full_name, permissions=(), **extra):
-    extra.pop("role", None)  # always forced below; never from client input
-    admin = User.objects.create_user(
-        email=email,
-        password=password,
-        full_name=full_name,
-        role=Role.ADMIN,
-        **extra,
-    )
-    _set_permissions(admin, permissions)
-    notification_services.notify(
-        EventType.ADMIN_ACCOUNT_CREATED,
-        recipients=[admin],
-        payload={"full_name": admin.full_name},
-    )
-    # TODO(audit): AuditService.record(actor, "admin.created", admin)
-    return admin
-
-
-@transaction.atomic
-def update_admin(admin, *, permissions=None, **fields):
-    protected = {"email", "password", "role", "is_active", "is_staff", "is_superuser"}
-    if protected & fields.keys():
-        raise ValidationError(
-            f"Cannot change {sorted(protected & fields.keys())} here."
-        )
-    admin = User.objects.select_for_update().get(pk=admin.pk)
-    for name, value in fields.items():
-        setattr(admin, name, value)
-    admin.save(update_fields=[*fields, "modified_at"])
-    if permissions is not None:
-        _set_permissions(admin, permissions)
-    return admin
 
 
 @transaction.atomic
@@ -288,18 +235,10 @@ def send_password_changed_email(email):
     )
 
 
-def admins_with_permission(codename):
-    """Active admins who hold `users.<codename>`, plus the Super Admin, who passes every check
-    without a grant. One query, so a notification never calls has_perm once per admin."""
-    return (
-        User.objects.filter(is_active=True)
-        .filter(
-            Q(role=Role.SUPER_ADMIN)
-            | Q(
-                role=Role.ADMIN,
-                user_permissions__content_type__app_label="users",
-                user_permissions__codename=codename,
-            )
-        )
-        .distinct()
+def admins_with_permission(code):
+    """Active admins who hold `code` through their role or as an extra, plus the Super Admin. One query."""
+    return User.objects.filter(is_active=True).filter(
+        Q(role=Role.SUPER_ADMIN)
+        | Q(role=Role.ADMIN, access_role__permissions__contains=[code])
+        | Q(role=Role.ADMIN, extra_permissions__contains=[code])
     )

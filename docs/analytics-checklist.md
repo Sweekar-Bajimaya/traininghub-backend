@@ -45,7 +45,7 @@ These stay as they are: `admin/dashboard/summary/`, `admin/enquiries/summary/` a
 | Total enquiries | Every enquiry, whatever the training's status. It equals `enquiries.total` of `admin/dashboard/summary/`. |
 | Conversion rate | All time: enquiries currently `CONVERTED` over all enquiries. There is no status history, so it never means "converted during a period". |
 | Rates | A percentage with one decimal; `null` when the denominator is 0 (the frontend shows "-"). |
-| Access | Admin endpoints: `users.manage_enquiries`. Portal: institute members. The frontend hides the admin card and page for admins without the permission, and treats `SUPER_ADMIN` as having every permission (the profile's `permissions` list holds only explicit grants). |
+| Access | Admin endpoints: `reports.view` (`admin/enquiries/`: `enquiries.view`). Portal: institute members. The frontend hides the admin card and page for admins without the permission, and treats `SUPER_ADMIN` as having every permission (the profile's `permissions` list holds every code the person has). |
 | Not built | Enquiries by location; the Users/Visitors section (visitor KPIs, enquirers table, "interested users", phone masking); "Avg per live training" (static in the frontend); "Active visitors"; caching; export; a status history. |
 | Page views (Phase 2) | Browser beacon with the app key, deduplicated in Redis by a daily-salted hash of IP and user agent (no cookie), counted in a daily table. |
 | Separate change | `apps/common/utils/helpers.get_today()` uses the server's OS timezone, not Kathmandu. Fix it on its own, and never use it for reports. |
@@ -71,12 +71,12 @@ An unknown value is a 400, never a silent default: `{"period": ["\"foo\" is not 
 
 | Endpoint | Who | Period | Phase |
 | --- | --- | --- | --- |
-| `GET admin/reports/summary/` | `manage_enquiries` | no | 1 |
-| `GET admin/reports/trend/` | `manage_enquiries` | yes | 1 |
-| `GET admin/reports/breakdown/` | `manage_enquiries` | no | 1 |
-| `GET admin/reports/institutes/` (paged) | `manage_enquiries` | no | 1 |
-| `GET admin/reports/periods/` | `manage_enquiries` | n/a | 1 |
-| `GET admin/enquiries/?period=` and `.../summary/?period=` | `manage_enquiries` | yes | 1 |
+| `GET admin/reports/summary/` | `reports.view` | no | 1 |
+| `GET admin/reports/trend/` | `reports.view` | yes | 1 |
+| `GET admin/reports/breakdown/` | `reports.view` | no | 1 |
+| `GET admin/reports/institutes/` (paged) | `reports.view` | no | 1 |
+| `GET admin/reports/periods/` | `reports.view` | n/a | 1 |
+| `GET admin/enquiries/?period=` and `.../summary/?period=` | `enquiries.view` | yes | 1 |
 | `GET institute/analytics/summary/` | institute member | no | 1 (`page_views` in 2) |
 | `GET institute/analytics/trend/` | institute member | yes | 1 |
 | `GET institute/analytics/trainings/` (paged) | institute member | no | 1 (`views` and `enquiry_rate` in 2) |
@@ -208,14 +208,14 @@ short; it has `"partial": true`. Ask for `interval=day` to avoid a partial bucke
 | Case | Answer |
 | --- | --- |
 | Not signed in | 401 |
-| An admin without `manage_enquiries`, or a user who is not an institute member | 403 |
+| An admin without `reports.view`, or a user who is not an institute member | 403 |
 | Unknown `period`, `interval`, `by`, or `limit` out of range | 400 with the field's message |
 
 ### Frontend notes
 
 - Dashboard trend card: call `trend/?period=<selected>&interval=day` and draw `series` as the line. The footer is in the
   answer: first label = `series[0].start`, "Peak N / day" = `peak`, "Today: N" = `current`. Read the options and the default
-  from `periods/`. Hide the card for admins without `manage_enquiries`.
+  from `periods/`. Hide the card for admins without `reports.view`.
 - Reports trend bars: call `trend/` without `interval`, and style a bucket with `partial: true` differently.
 - The cards are all-time and do not move with the dropdown. A `null` rate or `change_percent` shows as "-".
 - "This week" is the rolling last 7 days, not the calendar week. The dates are in the answer, so label it from them.
@@ -1008,7 +1008,7 @@ further change.
 
 Tests (add `apps/analytics/tests/test_api_admin.py`; `make_admin(email, permissions=(...))` takes codenames)
 
-- [x] An admin with `manage_enquiries` and a Super Admin get 200 on all five routes; an admin with only `manage_trainings` gets 403;
+- [x] An admin with `reports.view` and a Super Admin get 200 on all five routes; an admin with only `trainings.view` gets 403;
   anonymous gets 401.
 - [x] `trend/?period=nope` is 400; `breakdown/` without `by` is 400; `breakdown/?by=location` is 400; `limit=0` and `limit=51` are 400.
 - [x] `institutes/` is paged and ordered by `enquiries` then name.

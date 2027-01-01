@@ -38,7 +38,7 @@ class OnBehalfTestCase(TempMediaMixin, APITestCase):
             contact_email="old@example.com",
         )
         self.admin = make_admin(
-            "admin@example.com", ("manage_institutes", "manage_trainings")
+            "admin@example.com", ("institutes", "trainings")
         )
         self.client.force_authenticate(self.admin)
         self.url = f"{ADMIN}institutes/{self.institute.slug}/"
@@ -144,7 +144,7 @@ class EditInstituteTests(OnBehalfTestCase):
         for user, expected in (
             (None, 401),
             (self.owner, 403),
-            (make_admin("t@example.com", ("manage_trainings",)), 403),
+            (make_admin("t@example.com", ("trainings",)), 403),
         ):
             self.client.force_authenticate(user)
             for method, path in (
@@ -354,7 +354,7 @@ class TrainingTests(OnBehalfTestCase):
     def test_needs_the_permission(self):
         training = make_training(self.institute, status=TrainingStatus.DRAFT)
         self.client.force_authenticate(
-            make_admin("i@example.com", ("manage_institutes",))
+            make_admin("i@example.com", ("institutes",))
         )
         self.assertEqual(self.client.post(f"{ADMIN}trainings/").status_code, 403)
         for action in ("publish", "submit", "cover"):

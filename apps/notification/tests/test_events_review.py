@@ -1,5 +1,6 @@
 from django.test import TestCase
 
+from apps.team.tests.helpers import create_admin
 from apps.institutes import services as institute_services
 from apps.institutes.constants import InstituteStatus
 from apps.institutes.tests.helpers import make_institute
@@ -20,10 +21,10 @@ class InstituteReviewEventTests(NoQueueMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.reviewer = make_admin(
-            "reviewer@example.com", permissions=("manage_institutes",)
+            "reviewer@example.com", permissions=("institutes",)
         )
         self.other_admin = make_admin(
-            "other@example.com", permissions=("manage_enquiries",)
+            "other@example.com", permissions=("enquiries", "reports",)
         )
 
     def test_a_rejection_tells_the_owner_why(self):
@@ -69,7 +70,7 @@ class TrainingReviewEventTests(NoQueueMixin, TestCase):
         super().setUp()
         self.institute, self.owner, _ = approved_institute()
         self.reviewer = make_admin(
-            "reviewer@example.com", permissions=("manage_trainings",)
+            "reviewer@example.com", permissions=("trainings",)
         )
 
     def test_submit_tells_the_institute_and_the_reviewers(self):
@@ -100,20 +101,3 @@ class TrainingReviewEventTests(NoQueueMixin, TestCase):
             recipient=self.owner, type=EventType.TRAINING_REJECTED
         )
         self.assertEqual(row.payload["reason"], "Duplicate")
-
-
-class AdminAccountEventTests(NoQueueMixin, TestCase):
-    def test_a_new_admin_gets_a_password_note_and_an_email(self):
-        with self.captureOnCommitCallbacks(execute=True):
-            admin = user_services.create_admin(
-                email="new@example.com",
-                password="Str0ng-pass-123",
-                full_name="New Admin",
-            )
-        row = Notification.objects.get(
-            recipient=admin, type=EventType.ADMIN_ACCOUNT_CREATED
-        )
-        self.assertIn("password", row.body)
-        self.queued.assert_called_once_with(
-            "apps.notification.tasks.send_notification_email", row.pk, save=False
-        )

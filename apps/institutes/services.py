@@ -1,15 +1,10 @@
-import hashlib
-import secrets
-from datetime import timedelta
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from django.db.models.functions import Length
 from django.db.models.lookups import GreaterThanOrEqual
-from django.utils import timezone
 from django_q.tasks import async_task
 
 from apps.institutes.constants import (
@@ -18,7 +13,6 @@ from apps.institutes.constants import (
     SOCIAL_LINKS_MIN,
     DocumentStatus,
     InstituteStatus,
-    InvitationStatus,
     MemberRole,
 )
 from apps.institutes.models import (
@@ -27,7 +21,6 @@ from apps.institutes.models import (
     InstituteContact,
     InstituteDocument,
     InstituteGalleryImage,
-    InstituteInvitation,
     InstituteLocation,
     InstituteMember,
     InstituteSocialLink,
@@ -90,7 +83,7 @@ def _notify_status_change(institute, previous, to, *, reason, by=None):
         )
         notification_services.notify(
             EventType.ADMIN_INSTITUTE_VERIFICATION,
-            recipients=user_services.admins_with_permission("manage_institutes"),
+            recipients=user_services.admins_with_permission("institutes.review"),
             payload={
                 "institute_name": institute.name,
                 "institute_slug": institute.slug,
@@ -228,7 +221,7 @@ def register(
         user_services.consume_otp(email, purpose=OTPPurpose.INSTITUTE_REGISTRATION)
         notification_services.notify(
             EventType.ADMIN_INSTITUTE_VERIFICATION,
-            recipients=user_services.admins_with_permission("manage_institutes"),
+            recipients=user_services.admins_with_permission("institutes.review"),
             payload={
                 "institute_name": institute.name,
                 "institute_slug": institute.slug,
@@ -382,7 +375,7 @@ def reupload_document(document, *, file, uploaded_by=None):
     institute = document.institute  # new from here
     notification_services.notify(
         EventType.ADMIN_DOCUMENT_REUPLOADED,
-        recipients=user_services.admins_with_permission("manage_institutes"),
+        recipients=user_services.admins_with_permission("institutes.review"),
         payload={
             "institute_name": institute.name,
             "institute_slug": institute.slug,
@@ -407,7 +400,7 @@ def review_document(document, *, status, by, reason=""):
     if status == DocumentStatus.REJECTED:
         notification_services.notify(
             EventType.DOCUMENT_REJECTED,
-            recipients=staff_users(document.institute),
+            recipients=staff_users(document.institute, permission="profile.view"),
             payload={
                 "institute_name": document.institute.name,
                 "document_name": document.name,
@@ -441,104 +434,6 @@ def reorder_gallery(institute, ids):
     for position, pk in enumerate(ids):
         images[pk].position = position
     InstituteGalleryImage.objects.bulk_update(images.values(), ["position"])
-
-
-# staff and invitations
-def _hash(token):
-    return hashlib.sha256(token.encode()).hexdigest()
-
-
-@transaction.atomic
-def invite(*, institute, email, by):
-    """Invite a new staff member. The raw token exists only in the email and in memory:
-    the database keeps a hash, and the queued task is not saved in django-q's results table."""
-    email = email.strip()
-    Institute.objects.select_for_update().get(pk=institute.pk)
-    institute.invitations.filter(  # an expired invite must not block a new one
-        email__iexact=email,
-        status=InvitationStatus.PENDING,
-        expires_at__lt=timezone.now(),
-    ).update(status=InvitationStatus.REVOKED)
-    if User.objects.filter(email__iexact=email).exists():
-        raise ValidationError(
-            {"email": "This email already has an account."}
-        )  # one institute per user
-    if institute.invitations.filter(
-        email__iexact=email, status=InvitationStatus.PENDING
-    ).exists():
-        raise ValidationError(
-            {"email": "An invitation is already pending for this email."}
-        )
-    token = secrets.token_urlsafe(32)
-    invitation = InstituteInvitation.objects.create(
-        institute=institute,
-        email=email,
-        role=MemberRole.STAFF,
-        invited_by=by,
-        token_hash=_hash(token),
-        expires_at=timezone.now()
-        + timedelta(days=settings.INSTITUTE_INVITATION_TTL_DAYS),
-    )
-    transaction.on_commit(
-        lambda: async_task(
-            "apps.institutes.tasks.send_invitation_email",
-            invitation.pk,
-            token,
-            save=False,
-        )
-    )
-    return invitation
-
-
-@transaction.atomic
-def accept_invitation(*, token, full_name, password):
-    invitation = (
-        InstituteInvitation.objects.select_for_update(of=("self",))
-        .select_related("institute")
-        .filter(token_hash=_hash(token), status=InvitationStatus.PENDING)
-        .first()
-    )
-    if invitation is None or invitation.expires_at < timezone.now():
-        raise ValidationError("This invitation is invalid or has expired.")
-    if User.objects.filter(email__iexact=invitation.email).exists():
-        raise ValidationError("This email already has an account.")
-    user = User.objects.create_user(
-        email=invitation.email,
-        password=password,
-        full_name=full_name,
-        role=Role.INSTITUTE_STAFF,
-    )
-    InstituteMember.objects.create(
-        user=user, institute=invitation.institute, role=invitation.role
-    )
-    invitation.status = InvitationStatus.ACCEPTED
-    invitation.save(update_fields=["status", "modified_at"])
-    return user
-
-
-@transaction.atomic
-def revoke_invitation(invitation, *, by):
-    invitation = InstituteInvitation.objects.select_for_update().get(pk=invitation.pk)
-    if invitation.status != InvitationStatus.PENDING:
-        raise ValidationError("Only a pending invitation can be revoked.")
-    invitation.status = InvitationStatus.REVOKED
-    invitation.save(update_fields=["status", "modified_at"])
-    return invitation
-
-
-@transaction.atomic
-def remove_staff(member, *, by):
-    member = (
-        InstituteMember.objects.select_for_update()
-        .select_related("user")
-        .get(pk=member.pk)
-    )
-    if member.role == MemberRole.OWNER:
-        raise ValidationError("The owner cannot be removed.")
-    user = member.user
-    member.delete()
-    # deactivates the account and revokes its refresh tokens
-    user_services.set_status(user, active=False, by=by)
 
 
 @transaction.atomic
@@ -672,9 +567,16 @@ def admin_counts(institutes):
     )
 
 
-def staff_users(institute, *, exclude=None):
-    """Active users of an institute (owner and staff). `exclude` leaves out the person who acted."""
+def staff_users(institute, *, permission=None, exclude=None):
+    """Active users of an institute: everyone, or with `permission` only the owner and the staff
+    who hold that code. `exclude` leaves out the person who acted."""
     users = User.objects.filter(membership__institute=institute, is_active=True)
+    if permission is not None:
+        users = users.filter(
+            Q(membership__role=MemberRole.OWNER)
+            | Q(access_role__permissions__contains=[permission])
+            | Q(extra_permissions__contains=[permission])
+        )
     if exclude is not None:
         users = users.exclude(pk=exclude.pk)
     return users

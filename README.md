@@ -97,7 +97,7 @@ apps/
   enquiries/  visitors' enquiries and interests, internal notes, status changes; public submit and portal APIs
   notification/ in-app inbox and email for institute staff and admins (`/api/v1/notifications/`)
   app_key/    `App-Key` header for the public write endpoints
-  control_panel/ the admin API (`/api/v1/admin/`): admin team, categories, institute and training review, enquiries monitor, dashboard counts
+  control_panel/ the admin API (`/api/v1/admin/`): categories, institute and training review, enquiries monitor, dashboard counts
 docs/         PRD and system design
 design/       UI prototypes (bundled HTML, decode before searching)
 ```
@@ -110,10 +110,24 @@ Planned apps: `analytics`.
 | --------------------------------------------------- | ------------------------------------------------------- |
 | `POST auth/login/`, `auth/refresh/`, `auth/logout/` | public (login and refresh are throttled)                |
 | `GET, PATCH me/` and `PUT me/password/`             | any logged-in user                                      |
-| `PATCH users/{id}/status/`                          | `manage_account_status` permission (suspend / activate) |
+| `PATCH users/{id}/status/`                          | `accounts.suspend` permission (suspend / activate)  |
 
-There is no public user registration. Admins are created by the Super Admin (`/api/v1/admin/users/admins/`, in the control panel); institute owners are created by
+There is no public user registration. Admins and institute staff are invited by email (see the Team API below); institute owners are created by
 institute registration (below). Roles: `SUPER_ADMIN` (exactly one), `ADMIN`, `INSTITUTE_STAFF`.
+
+## Team API (`/api/v1/team/`)
+
+Each team manages itself: the Super Admin the admin team, an owner their institute. The team is always the caller's own.
+A person has one role and may have extra permissions on top of it. The codes are in `apps/team/constants.py`.
+
+| Endpoint | What it does |
+| --- | --- |
+| `permissions/` | the areas and codes a role can allow |
+| `roles/`, `roles/{id}/` | built-in (read-only) and custom roles; `DELETE ?move_to={id}` moves the people holding it |
+| `members/`, `members/{id}/` | list; `PATCH` `role` and `extra_permissions`; admins are suspended / reactivated, staff are removed |
+| `invitations/` | invite by email, resend, revoke |
+| `invitations/accept/` | public: preview with `?token=`, then `token`, `full_name`, `password` |
+| `activity/` | who changed what |
 
 ## Locations API (`/api/v1/locations/`)
 
@@ -131,10 +145,8 @@ All are public and read-only. Example for a district dropdown: `GET /api/v1/loca
 | --- | --- | --- |
 | `/api/v1/institutes/` | public | approved institutes: list (filter `type`, search `search`) and `{slug}/` |
 | `/api/v1/institute/register/` | public | register an institute and its owner (JSON); then log in and upload documents |
-| `/api/v1/institute/invitations/accept/` | public | accept a staff invitation with the emailed token |
 | `/api/v1/institute/` `profile/`, `resubmit/`, `locations/`, `documents/`, `gallery/` | institute staff | manage the institute; another institute's rows are a 404 |
-| `/api/v1/institute/` `staff/`, `invitations/` | owner only | list or remove staff; invite, list or revoke invitations |
-| `/api/v1/admin/institutes/` | `manage_institutes` | review: `approve`, `reject`, `request-info`, `suspend`, `reinstate`; document review and download |
+| `/api/v1/admin/institutes/` | `institutes.view`, `.edit`, `.review`, `.suspend` | review: `approve`, `reject`, `request-info`, `suspend`, `reinstate`; document review and download |
 
 An institute becomes public only when an admin approves it, which needs at least one active location and one document.
 
@@ -143,10 +155,10 @@ An institute becomes public only when an admin approves it, which needs at least
 | Prefix | Who | What |
 | --- | --- | --- |
 | `/api/v1/categories/` | public | category > sub-category tree (cached), with icon and hue |
-| `/api/v1/admin/categories/` | `manage_categories` | list, create, rename, move, deactivate (no delete) |
+| `/api/v1/admin/categories/` | `categories.view`, `.edit` | list, create, rename, move, deactivate (no delete) |
 | `/api/v1/trainings/` | public | approved trainings: list and `{slug}/`; filters `category`, `sub_category`, `mode`, `level`, `province`, `district`, `municipality`, `fee_min`, `fee_max`, `start_from`, `start_to`, `duration` (`short`, `mid`, `long`), `institute`, `registration_open`; `search`; `ordering` (`published_at`, `start_date`, `fee_npr`) |
 | `/api/v1/institute/trainings/` | institute staff | create and edit (with `sessions`, `modules`, `outcomes`, `faqs`; a `target_audience` is needed to submit), `submit`, `withdraw`, `unpublish`, `republish`, `cancel`, `cover`; delete a draft |
-| `/api/v1/admin/trainings/` | `manage_trainings` | review queue (`?status=SUBMITTED`): `approve`, `request-changes`, `reject` |
+| `/api/v1/admin/trainings/` | `trainings.view`, `.edit`, `.review` | review queue (`?status=SUBMITTED`): `approve`, `request-changes`, `reject` |
 
 A training starts as `DRAFT`, becomes `SUBMITTED` (shown as "Pending Review") when the institute submits it, and is
 public once an admin approves it. Editing an approved training sends it back to review.

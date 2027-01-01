@@ -9,16 +9,10 @@ router = routers.DefaultRouter()
 router.register("locations", views.PortalLocationViewSet, basename="portal-location")
 router.register("documents", views.PortalDocumentViewSet, basename="portal-document")
 router.register("gallery", views.PortalGalleryViewSet, basename="portal-gallery")
-router.register("staff", views.PortalStaffViewSet, basename="portal-staff")
-router.register(
-    "invitations", views.PortalInvitationViewSet, basename="portal-invitation"
-)
 router.register(
     "social-links", views.PortalSocialLinkViewSet, basename="portal-social-link"
 )
 
-# register/ and invitations/accept/ come before the router; the routers use numeric ids, so
-# "accept" is never read as an id.
 urlpatterns = [
     path("register/", views.RegisterView.as_view(), name="register"),
     path(
@@ -30,11 +24,6 @@ urlpatterns = [
         "register/verify-otp/",
         views.RegisterVerifyOTPView.as_view(),
         name="register-verify-otp",
-    ),
-    path(
-        "invitations/accept/",
-        views.AcceptInvitationView.as_view(),
-        name="invitation-accept",
     ),
     path("profile/", views.InstituteProfileView.as_view(), name="profile"),
     path("cover-image/", views.PortalCoverView.as_view(), name="cover"),

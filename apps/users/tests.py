@@ -2,6 +2,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
+from apps.team.tests.helpers import create_admin
 from apps.users.constants import Role
 
 User = get_user_model()
@@ -72,19 +73,12 @@ from apps.users import services
 from apps.users.constants import OTPPurpose
 
 PASSWORD = "Str0ng-pass-123!"
-ADMIN_PAYLOAD = {
-    "email": "new.admin@example.com",
-    "full_name": "New Admin",
-    "password": PASSWORD,
-    "permissions": ["manage_enquiries"],
-}
-
 
 class UsersApiTestCase(APITestCase):
     def setUp(self):
         cache.delete_pattern("throttle_*")  # throttle counters live in Redis; do not flush the django-q broker
         self.super_admin = User.objects.create_superuser("root@example.com", PASSWORD)
-        self.admin = services.create_admin(
+        self.admin = create_admin(
             email="admin@example.com", password=PASSWORD, full_name="Admin"
         )
         self.staff = User.objects.create_user("staff@example.com", PASSWORD)
@@ -143,77 +137,6 @@ class AuthApiTests(UsersApiTestCase):
         self.assertEqual(res.status_code, 400)
 
 
-class AdminApiTests(UsersApiTestCase):
-    url = "/api/v1/admin/users/admins/"
-
-    def test_super_admin_creates_admin_with_forced_role(self):
-        self.client.force_authenticate(self.super_admin)
-        res = self.client.post(self.url, {**ADMIN_PAYLOAD, "role": Role.SUPER_ADMIN}, format="json")
-        self.assertEqual(res.status_code, 201, res.data)
-        created = User.objects.get(email=ADMIN_PAYLOAD["email"])
-        self.assertEqual(created.role, Role.ADMIN)
-        self.assertTrue(created.check_password(PASSWORD))
-        self.assertEqual(res.data["permissions"], ["manage_enquiries"])
-        self.assertNotIn("password", res.data)
-
-    def test_admin_with_permissions_cannot_manage_admins(self):
-        services.update_admin(self.admin, permissions=["manage_account_status", "manage_institutes"])
-        self.client.force_authenticate(User.objects.get(pk=self.admin.pk))
-        self.assertEqual(self.client.get(self.url).status_code, 403)
-        self.assertEqual(self.client.post(self.url, ADMIN_PAYLOAD, format="json").status_code, 403)
-
-    def test_staff_cannot_access_admins(self):
-        self.client.force_authenticate(self.staff)
-        self.assertEqual(self.client.get(self.url).status_code, 403)
-
-    def test_manage_admins_is_not_grantable(self):
-        self.client.force_authenticate(self.super_admin)
-        res = self.client.post(
-            self.url, {**ADMIN_PAYLOAD, "permissions": ["manage_admins"]}, format="json"
-        )
-        self.assertEqual(res.status_code, 400)
-
-    def test_duplicate_email_is_case_insensitive_400(self):
-        self.client.force_authenticate(self.super_admin)
-        res = self.client.post(
-            self.url, {**ADMIN_PAYLOAD, "email": "ADMIN@example.com"}, format="json"
-        )
-        self.assertEqual(res.status_code, 400)
-
-    def test_patch_cannot_change_email_or_password(self):
-        self.client.force_authenticate(self.super_admin)
-        res = self.client.patch(
-            f"{self.url}{self.admin.pk}/",
-            {"email": "hacked@example.com", "password": "plaintext", "full_name": "Renamed"},
-            format="json",
-        )
-        self.assertEqual(res.status_code, 400)
-        self.admin.refresh_from_db()
-        self.assertEqual(self.admin.email, "admin@example.com")
-        self.assertTrue(self.admin.check_password(PASSWORD))
-
-    def test_patch_updates_name_and_permissions(self):
-        self.client.force_authenticate(self.super_admin)
-        res = self.client.patch(
-            f"{self.url}{self.admin.pk}/",
-            {"full_name": "Renamed", "permissions": ["manage_trainings"]},
-            format="json",
-        )
-        self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(res.data["permissions"], ["manage_trainings"])
-
-    def test_list_has_constant_query_count(self):
-        for i in range(5):
-            services.create_admin(
-                email=f"a{i}@example.com", password=PASSWORD, full_name="A",
-                permissions=["manage_enquiries", "manage_trainings"],
-            )
-        self.client.force_authenticate(self.super_admin)
-        with self.assertNumQueries(3):  # count, admins, permissions prefetch
-            res = self.client.get(self.url)
-        self.assertEqual(res.status_code, 200)
-
-
 class StatusApiTests(UsersApiTestCase):
     def url(self, user):
         return f"/api/v1/user/users/{user.pk}/status/"
@@ -228,15 +151,21 @@ class StatusApiTests(UsersApiTestCase):
         self.assertTrue(BlacklistedToken.objects.filter(token__jti=refresh["jti"]).exists())
 
     def test_cannot_suspend_super_admin_or_self(self):
-        services.update_admin(self.admin, permissions=["manage_account_status"])
+        self.admin.access_role = create_admin(
+            email="role@example.com", password=PASSWORD, permissions=["accounts"]
+        ).access_role
+        self.admin.save()
         actor = User.objects.get(pk=self.admin.pk)
         self.client.force_authenticate(actor)
         self.assertEqual(self.client.patch(self.url(self.super_admin), {"is_active": False}).status_code, 403)
         self.assertEqual(self.client.patch(self.url(actor), {"is_active": False}).status_code, 400)
 
     def test_admin_with_permission_can_suspend_staff_but_not_admins(self):
-        services.update_admin(self.admin, permissions=["manage_account_status"])
-        other_admin = services.create_admin(
+        self.admin.access_role = create_admin(
+            email="role@example.com", password=PASSWORD, permissions=["accounts"]
+        ).access_role
+        self.admin.save()
+        other_admin = create_admin(
             email="other@example.com", password=PASSWORD, full_name="Other"
         )
         self.client.force_authenticate(User.objects.get(pk=self.admin.pk))

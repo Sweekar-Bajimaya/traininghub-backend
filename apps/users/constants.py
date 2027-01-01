@@ -19,15 +19,6 @@ class Role:
     )
 
 
-GRANTABLE_PERMISSIONS = (
-    "manage_enquiries",
-    "manage_account_status",
-    "manage_institutes",
-    "manage_trainings",
-    "manage_categories",
-)
-
-
 class SocialPlatform:
     FACEBOOK, LINKEDIN, TWITTER, INSTAGRAM = (
         "facebook",

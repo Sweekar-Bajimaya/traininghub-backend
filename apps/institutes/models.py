@@ -67,7 +67,10 @@ class InstituteMember(BaseModel):
 
 class InstituteInvitation(BaseModel):
     institute = models.ForeignKey(
-        Institute, on_delete=models.CASCADE, related_name="invitations"
+        Institute, null=True, on_delete=models.CASCADE, related_name="invitations"
+    )  # null: an invitation to Admin Team
+    access_role = models.ForeignKey(
+        "team.Role", null=True, on_delete=models.PROTECT, related_name="+"
     )
     email = models.EmailField()
     role = models.CharField(
@@ -93,6 +96,13 @@ class InstituteInvitation(BaseModel):
                 "institute",
                 condition=models.Q(status=InvitationStatus.PENDING),
                 name="institutes_one_pending_invite",
+            ),
+            models.UniqueConstraint(  # the same for the Admin team, which has no institute
+                Lower("email"),
+                condition=models.Q(
+                    status=InvitationStatus.PENDING, institute__isnull=True
+                ),
+                name="institutes_one_pending_admin_invite",
             ),
         ]
         indexes = [

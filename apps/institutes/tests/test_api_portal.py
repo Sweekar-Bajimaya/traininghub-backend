@@ -14,6 +14,7 @@ from rest_framework.test import APIClient, APITestCase
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.team.tests.helpers import builtin, create_admin
 from apps.enquiries.constants import EnquiryStatus
 from apps.enquiries.tests.helpers import make_enquiry, make_training
 from apps.institutes import services
@@ -51,7 +52,9 @@ BASE = "/api/v1/institute/"
 
 
 def make_staff(institute, email):
-    user = User.objects.create_user(email, PASSWORD, role=Role.INSTITUTE_STAFF)
+    user = User.objects.create_user(
+        email, PASSWORD, role=Role.INSTITUTE_STAFF, access_role=builtin("manager")
+    )
     member = InstituteMember.objects.create(
         user=user, institute=institute, role=MemberRole.STAFF
     )
@@ -83,7 +86,6 @@ class PermissionMatrixTests(PortalTestCase):
         "documents/",
         "gallery/",
     )
-    OWNER_ENDPOINTS = ("staff/", "invitations/")
 
     def test_member_endpoints(self):
         admin = User.objects.create_user("admin@example.com", PASSWORD, role=Role.ADMIN)
@@ -96,14 +98,6 @@ class PermissionMatrixTests(PortalTestCase):
             (self.staff, 200),
         )
         for endpoint in self.MEMBER_ENDPOINTS:
-            for user, expected in cases:
-                with self.subTest(endpoint=endpoint, user=getattr(user, "email", "anonymous")):
-                    self.client.force_authenticate(user)
-                    self.assertEqual(self.client.get(BASE + endpoint).status_code, expected)
-
-    def test_owner_only_endpoints(self):
-        cases = ((None, 401), (self.staff, 403), (self.owner, 200))
-        for endpoint in self.OWNER_ENDPOINTS:
             for user, expected in cases:
                 with self.subTest(endpoint=endpoint, user=getattr(user, "email", "anonymous")):
                     self.client.force_authenticate(user)
@@ -1014,139 +1008,6 @@ class GalleryTests(PortalTestCase):
         self.assertEqual(self.client.delete(f"{BASE}gallery/{theirs.pk}/").status_code, 404)
 
 
-class StaffTests(PortalTestCase):
-    def test_list_shows_the_owner_and_staff_of_my_institute_only(self):
-        make_staff(self.other, "theirs@example.com")
-        res = self.as_(self.owner).get(BASE + "staff/")
-        self.assertEqual(
-            sorted(r["email"] for r in res.data["results"]),
-            ["owner@example.com", "staff@example.com"],
-        )
-
-    def test_removing_staff_deactivates_the_account_and_revokes_tokens(self):
-        refresh = RefreshToken.for_user(self.staff)
-        res = self.as_(self.owner).delete(f"{BASE}staff/{self.staff_member.pk}/")
-        self.assertEqual(res.status_code, 204)
-        self.staff.refresh_from_db()
-        self.assertFalse(self.staff.is_active)
-        self.assertTrue(BlacklistedToken.objects.filter(token__jti=refresh["jti"]).exists())
-
-    def test_the_owner_cannot_be_removed(self):
-        res = self.as_(self.owner).delete(f"{BASE}staff/{self.owner.membership.pk}/")
-        self.assertEqual(res.status_code, 400)
-
-    def test_staff_cannot_remove_anyone(self):
-        res = self.as_(self.staff).delete(f"{BASE}staff/{self.staff_member.pk}/")
-        self.assertEqual(res.status_code, 403)
-
-    def test_another_institutes_member_is_a_404(self):
-        res = self.as_(self.owner).delete(f"{BASE}staff/{self.other_owner.membership.pk}/")
-        self.assertEqual(res.status_code, 404)
-
-    def test_the_list_costs_a_constant_number_of_queries(self):
-        self.as_(self.owner).get(BASE + "staff/")
-        one = count_queries(lambda: self.client.get(BASE + "staff/"))
-        for i in range(5):
-            make_staff(self.institute, f"more{i}@example.com")
-        many = count_queries(lambda: self.client.get(BASE + "staff/"))
-        self.assertEqual(one, many)
-
-
-class InvitationTests(PortalTestCase):
-    def invite(self, email="new@example.com", user=None):
-        with mock.patch("apps.institutes.services.async_task") as queued, \
-                self.captureOnCommitCallbacks(execute=True):
-            res = self.as_(user or self.owner).post(
-                BASE + "invitations/", {"email": email}, format="json"
-            )
-        return res, queued
-
-    def accept(self, token, **extra):
-        payload = {"token": token, "full_name": "New Staff", "password": PASSWORD, **extra}
-        return APIClient().post(BASE + "invitations/accept/", payload, format="json")
-
-    def test_create_returns_no_token_and_queues_the_email(self):
-        res, queued = self.invite()
-        self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data["status"], InvitationStatus.PENDING)
-        self.assertEqual(res.data["role"], MemberRole.STAFF)
-        self.assertNotIn(queued.call_args.args[2], str(res.data))
-        queued.assert_called_once()
-
-    def test_staff_cannot_invite(self):
-        res, queued = self.invite(user=self.staff)
-        self.assertEqual(res.status_code, 403)
-        queued.assert_not_called()
-
-    def test_an_existing_account_and_a_second_pending_invite_are_refused(self):
-        self.assertEqual(self.invite(email="owner@example.com")[0].status_code, 400)
-        self.assertEqual(self.invite()[0].status_code, 201)
-        self.assertEqual(self.invite(email="NEW@example.com")[0].status_code, 400)
-
-    def test_list_and_revoke(self):
-        created, _ = self.invite()
-        self.assertEqual(len(self.client.get(BASE + "invitations/").data["results"]), 1)
-        res = self.client.delete(f"{BASE}invitations/{created.data['id']}/")
-        self.assertEqual(res.status_code, 204)
-        self.assertEqual(
-            InstituteInvitation.objects.get(pk=created.data["id"]).status,
-            InvitationStatus.REVOKED,
-        )
-
-    def test_another_institutes_invitation_is_a_404(self):
-        theirs = InstituteInvitation.objects.create(
-            institute=self.other, email="x@example.com", token_hash="h",
-            expires_at=timezone.now() + timedelta(days=1),
-        )
-        res = self.as_(self.owner).delete(f"{BASE}invitations/{theirs.pk}/")
-        self.assertEqual(res.status_code, 404)
-
-    def test_accepting_creates_a_staff_account_that_can_log_in(self):
-        _, queued = self.invite()
-        res = self.accept(queued.call_args.args[2])
-        self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data, {"email": "new@example.com"})
-        user = User.objects.get(email="new@example.com")
-        self.assertEqual(user.membership.institute, self.institute)
-        self.assertEqual(user.membership.role, MemberRole.STAFF)
-        login = APIClient().post(
-            "/api/v1/user/auth/login/", {"email": "new@example.com", "password": PASSWORD}
-        )
-        self.assertEqual(login.status_code, 200)
-
-    def test_a_token_works_once(self):
-        _, queued = self.invite()
-        token = queued.call_args.args[2]
-        self.assertEqual(self.accept(token).status_code, 201)
-        self.assertEqual(self.accept(token).status_code, 400)
-
-    def test_bad_expired_and_weak_requests_are_400(self):
-        created, queued = self.invite()
-        token = queued.call_args.args[2]
-        self.assertEqual(self.accept("nonsense").status_code, 400)
-        self.assertEqual(self.accept(token, password="123").status_code, 400)
-        InstituteInvitation.objects.filter(pk=created.data["id"]).update(expires_at=timezone.now())
-        self.assertEqual(self.accept(token).status_code, 400)
-
-    def test_the_eleventh_attempt_in_an_hour_is_throttled(self):
-        for _ in range(10):
-            self.assertEqual(self.accept("nonsense").status_code, 400)
-        self.assertEqual(self.accept("nonsense").status_code, 429)
-
-    def test_the_list_costs_a_constant_number_of_queries(self):
-        make = lambda i: InstituteInvitation.objects.create(
-            institute=self.institute, email=f"i{i}@example.com", token_hash=f"h{i}",
-            expires_at=timezone.now() + timedelta(days=1),
-        )
-        make(0)  # an empty page skips the data query, so start from one row
-        self.as_(self.owner).get(BASE + "invitations/")
-        one = count_queries(lambda: self.client.get(BASE + "invitations/"))
-        for i in range(1, 6):
-            make(i)
-        many = count_queries(lambda: self.client.get(BASE + "invitations/"))
-        self.assertEqual(one, many)
-
-
 class ResubmitTests(PortalTestCase):
     def test_allowed_from_rejected_and_info_requested(self):
         for status in (InstituteStatus.REJECTED, InstituteStatus.INFO_REQUESTED):
@@ -1174,9 +1035,9 @@ class EndToEndTests(TempMediaMixin, APITestCase):
         reset_throttles()
         reset_otps()
         municipality = make_municipality(name="Pokhara")
-        reviewer = user_services.create_admin(
+        reviewer = create_admin(
             email="reviewer@example.com", password=PASSWORD, full_name="Reviewer",
-            permissions=["manage_institutes"],
+            permissions=["institutes"],
         )
         reviewer = User.objects.get(pk=reviewer.pk)
 
@@ -1247,12 +1108,12 @@ class EndToEndTests(TempMediaMixin, APITestCase):
         self.assertEqual(public.data["locations"][0]["municipality"], "Pokhara")
 
         # 5. the owner invites a colleague, who accepts and logs in
-        with mock.patch("apps.institutes.services.async_task") as queued, \
+        with mock.patch("apps.team.services.async_task") as queued, \
                 self.captureOnCommitCallbacks(execute=True):
-            res = owner_client.post(BASE + "invitations/", {"email": "colleague@example.com"}, format="json")
+            res = owner_client.post("/api/v1/team/invitations/", {"email": "colleague@example.com", "role": builtin("manager").pk}, format="json")
         self.assertEqual(res.status_code, 201, res.data)
         res = APIClient().post(
-            BASE + "invitations/accept/",
+            "/api/v1/team/invitations/accept/",
             {"token": queued.call_args.args[2], "full_name": "Colleague", "password": PASSWORD},
             format="json",
         )

@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
+from apps.team.tests.helpers import create_admin
 from apps.common.models.category import Category
 from apps.institutes import services as institute_services
 from apps.institutes.constants import DocumentStatus, InstituteStatus, InstituteType
@@ -37,13 +38,13 @@ class AdminInstitutesApiTests(TempMediaMixin, APITestCase):
     def setUp(self):
         super().setUp()
         self.super_admin = User.objects.create_superuser("root@example.com", PASSWORD)
-        self.reviewer = self.admin_with(["manage_institutes"], "reviewer@example.com")
+        self.reviewer = self.admin_with(["institutes"], "reviewer@example.com")
         self.municipality = make_municipality()
         self.institute, self.owner = make_institute(name="Alpha Institute", email="alpha.owner@example.com")
         add_location(self.institute, self.municipality, is_main=True)
 
     def admin_with(self, permissions, email):
-        admin = user_services.create_admin(
+        admin = create_admin(
             email=email, password=PASSWORD, full_name="Admin Reviewer", permissions=permissions
         )
         return User.objects.get(pk=admin.pk)
@@ -878,8 +879,8 @@ class AdminInstitutesApiTests(TempMediaMixin, APITestCase):
 
     def test_activity_status_changed_events_show_actor_and_reason(self):
         reviewer1 = self.reviewer
-        reviewer2 = user_services.create_admin(
-            email="rev2@example.com", password=PASSWORD, full_name="", permissions=["manage_institutes"]
+        reviewer2 = create_admin(
+            email="rev2@example.com", password=PASSWORD, full_name="", permissions=["institutes"]
         )
 
         inst, _, _ = self.ready_institute("Activity Log Inst", email="actlog@example.com")
@@ -966,7 +967,7 @@ class AdminInstitutesApiTests(TempMediaMixin, APITestCase):
         self.assertEqual(created, ["approved-course"])
 
     def test_activity_unknown_slug_404_and_auth_matrix(self):
-        other_admin = self.admin_with(["manage_enquiries"], "other@example.com")
+        other_admin = self.admin_with(["enquiries", "reports"], "other@example.com")
         url = f"{ADMIN_URL}{self.institute.slug}/activity/"
 
         # 404 for unknown slug

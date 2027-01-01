@@ -28,7 +28,6 @@ class EventType:
     ADMIN_INSTITUTE_VERIFICATION = "admin.institute_verification"
     ADMIN_TRAINING_REVIEW = "admin.training_review"
     ADMIN_DOCUMENT_REUPLOADED = "admin.document_reuploaded"
-    ADMIN_ACCOUNT_CREATED = "admin.account_created"
 
 
 # how long the inbox keeps a notification (see services.purge_old)

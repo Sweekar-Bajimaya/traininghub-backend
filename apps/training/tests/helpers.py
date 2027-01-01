@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
+from apps.team.tests.helpers import create_admin
 from apps.common.tests.helpers import make_category  # noqa: F401  (re-exported)
 from apps.institutes.constants import InstituteStatus
 from apps.institutes.tests.helpers import (  # noqa: F401  (re-exported for the training tests)
@@ -36,8 +37,8 @@ def approved_institute(name="Alpha Institute", email="owner@example.com", code=1
     return institute, owner, location
 
 
-def make_admin(email, permissions=("manage_trainings",)):
-    admin = user_services.create_admin(
+def make_admin(email, permissions=("trainings",)):
+    admin = create_admin(
         email=email, password=PASSWORD, full_name="Admin", permissions=permissions
     )
     return User.objects.get(pk=admin.pk)  # fresh instance: permissions are cached per object

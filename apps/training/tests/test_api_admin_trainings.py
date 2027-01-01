@@ -27,7 +27,7 @@ class AdminTrainingsFeaturedAndReviewApiTests(APITestCase):
     def setUp(self):
         super().setUp()
         self.institute, self.owner, self.location = approved_institute()
-        self.reviewer = make_admin("reviewer@example.com", permissions=("manage_trainings",))
+        self.reviewer = make_admin("reviewer@example.com", permissions=("trainings",))
         self.client.force_authenticate(self.reviewer)
 
     def url(self, training):
@@ -121,7 +121,7 @@ class AdminTrainingsFeaturedAndReviewApiTests(APITestCase):
 
     def test_featuring_needs_manage_trainings(self):
         training = make_training(self.institute, status=TrainingStatus.APPROVED)
-        enquiries_only = make_admin("enq@example.com", permissions=("manage_enquiries",))
+        enquiries_only = make_admin("enq@example.com", permissions=("enquiries", "reports",))
         cases = ((None, 401), (self.owner, 403), (enquiries_only, 403), (self.reviewer, 200))
         for user, expected in cases:
             with self.subTest(user=getattr(user, "email", "anonymous")):

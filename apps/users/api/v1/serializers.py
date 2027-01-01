@@ -8,6 +8,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from apps.common.serializers import DynamicFieldsModelSerializer
 from apps.common.validators import validate_attachment, validate_phone_number
+from apps.team.constants import LEAD_NAMES, Scope
 from apps.users import services
 from apps.users.constants import OTP_LENGTH, OTPPurpose
 
@@ -55,7 +56,10 @@ class UserRegistrationSerializer(serializers.Serializer):
 class ProfileSerializer(DynamicFieldsModelSerializer):
     """Own profile: email and role are read-only."""
 
-    permissions = serializers.SerializerMethodField()
+    permissions = serializers.ListField(source="permission_codes", read_only=True)
+    is_team_lead = serializers.BooleanField(read_only=True)
+    role_name = serializers.SerializerMethodField()
+    institute = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -68,6 +72,9 @@ class ProfileSerializer(DynamicFieldsModelSerializer):
             "profile_picture",
             "role",
             "permissions",
+            "is_team_lead",
+            "role_name",
+            "institute",
             "created_at",
             "last_login",
         )
@@ -84,9 +91,17 @@ class ProfileSerializer(DynamicFieldsModelSerializer):
             }
         }
 
-    def get_permissions(self, obj):
-        # codename list; relies on prefetch_related("user_permissions") in list views
-        return sorted(p.codename for p in obj.user_permissions.all())
+    def get_role_name(self, obj):
+        if obj.is_team_lead:
+            return LEAD_NAMES[Scope.PLATFORM if obj.is_platform_admin else Scope.INSTITUTE]
+        return obj.access_role.name if obj.access_role else None
+
+    def get_institute(self, obj):
+        """For the sidebar: every member sees it, whatever the role. Null for an admin."""
+        membership = getattr(obj, "membership", None)
+        if membership is None:
+            return None
+        return {"name": membership.institute.name, "status": membership.institute.status}
 
 
 class PasswordChangeSerializer(serializers.Serializer):

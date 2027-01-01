@@ -45,7 +45,7 @@ def _profile_edited(institute, names, *, by):
     _log(institute, AdminAction.PROFILE_EDITED, by=by, detail=labels)
     notification_services.notify(
         EventType.INSTITUTE_EDITED_BY_ADMIN,
-        recipients=institute_services.staff_users(institute),
+        recipients=institute_services.staff_users(institute, permission="profile.view"),
         payload={"institute_name": institute.name, "institute_slug": institute.slug},
         dedupe_key=f"admin_edit:{institute.pk}:{timezone.localdate()}",
     )
@@ -229,7 +229,7 @@ def _document_uploaded(document, action, *, by):
     _log(institute, action, by=by, detail=document.name)
     notification_services.notify(
         EventType.DOCUMENT_UPLOADED_BY_ADMIN,
-        recipients=institute_services.staff_users(institute),
+        recipients=institute_services.staff_users(institute, permission="profile.view"),
         payload={
             "institute_name": institute.name,
             "institute_slug": institute.slug,
@@ -255,7 +255,9 @@ def edit_training(training, *, by, **data):
     if training.created_by_id is None or training.status != TrainingStatus.DRAFT:
         notification_services.notify(
             EventType.TRAINING_EDITED_BY_ADMIN,
-            recipients=institute_services.staff_users(training.institute),
+            recipients=institute_services.staff_users(
+                training.institute, permission="trainings.view"
+            ),
             payload={
                 "training_title": training.title,
                 "training_slug": training.slug,

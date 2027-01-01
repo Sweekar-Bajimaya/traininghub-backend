@@ -43,22 +43,8 @@ class ControlPanelRoutesTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             set(response.data),
-            {"users/admins", "categories", "institutes", "trainings", "enquiries"},
+            {"categories", "institutes", "trainings", "enquiries"},
         )
-
-    def test_admins_live_under_the_control_panel(self):
-        payload = {
-            "email": "new.admin@example.com",
-            "full_name": "New Admin",
-            "password": PASSWORD,
-            "permissions": ["manage_enquiries"],
-        }
-        response = self.client.post(f"{ROOT}users/admins/", payload, format="json")
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(
-            User.objects.get(email=payload["email"]).role, Role.ADMIN
-        )
-        self.assertEqual(self.client.get(f"{ROOT}users/admins/").status_code, 200)
 
     def test_the_old_admins_path_is_gone(self):
         self.assertEqual(self.client.get("/api/v1/user/admins/").status_code, 404)
@@ -76,7 +62,7 @@ class AdminEnquiryTests(APITestCase):
         self.training = make_training(self.institute)  # Python, under Technology
         make_enquiry(self.training)
         make_enquiry(self.training, status=EnquiryStatus.CONVERTED)
-        self.monitor = make_admin("monitor@example.com", permissions=("manage_enquiries",))
+        self.monitor = make_admin("monitor@example.com", permissions=("enquiries", "reports",))
         self.client.force_authenticate(self.monitor)
 
     def second_institute_enquiry(self, **overrides):
@@ -250,7 +236,7 @@ class AdminDashboardSummaryTests(APITestCase):
     def test_access(self):
         owner = make_institute("Gamma", InstituteStatus.APPROVED, "gamma@example.com")[1]
         no_rights = make_admin("none@example.com", permissions=())
-        cases = ((None, 401), (owner, 403), (no_rights, 403), (self.root, 200))
+        cases = ((None, 401), (owner, 403), (no_rights, 200), (self.root, 200))
         for user, expected in cases:
             with self.subTest(user=getattr(user, "email", "anonymous")):
                 self.client.force_authenticate(user)
@@ -258,10 +244,10 @@ class AdminDashboardSummaryTests(APITestCase):
 
     def test_a_section_needs_its_own_permission(self):
         cases = (
-            (("manage_institutes",), {"institutes"}),
-            (("manage_trainings",), {"trainings"}),
-            (("manage_enquiries",), {"enquiries"}),
-            (("manage_institutes", "manage_enquiries"), {"institutes", "enquiries"}),
+            (("institutes",), {"institutes"}),
+            (("trainings",), {"trainings"}),
+            (("enquiries", "reports",), {"enquiries"}),
+            (("institutes", "enquiries", "reports"), {"institutes", "enquiries"}),
         )
         for permissions, expected in cases:
             with self.subTest(permissions=permissions):
@@ -482,9 +468,9 @@ class AdminReviewQueueTests(TempMediaMixin, APITestCase):
         self.document(reuploaded, DocumentStatus.RE_UPLOADED)
         self.submitted("Submitted training")
         cases = (
-            (("manage_institutes",), {"institutes", "documents"}, {"INSTITUTE"}),
-            (("manage_trainings",), {"trainings"}, {"TRAINING"}),
-            (("manage_institutes", "manage_trainings"), {"institutes", "documents", "trainings"}, {"INSTITUTE", "TRAINING"}),
+            (("institutes",), {"institutes", "documents"}, {"INSTITUTE"}),
+            (("trainings",), {"trainings"}, {"TRAINING"}),
+            (("institutes", "trainings"), {"institutes", "documents", "trainings"}, {"INSTITUTE", "TRAINING"}),
         )
         for permissions, kinds, types in cases:
             with self.subTest(permissions=permissions):
@@ -497,8 +483,8 @@ class AdminReviewQueueTests(TempMediaMixin, APITestCase):
                 admin.delete()
 
     def test_who_may_read_it(self):
-        other = make_admin("enquiries@example.com", permissions=("manage_enquiries",))
-        for user, expected in ((None, 401), (other, 403), (self.root, 200)):
+        other = make_admin("enquiries@example.com", permissions=("enquiries", "reports",))
+        for user, expected in ((None, 401), (other, 200), (self.root, 200)):
             with self.subTest(user=getattr(user, "email", "anonymous")):
                 self.client.force_authenticate(user)
                 self.assertEqual(self.client.get(self.URL).status_code, expected)

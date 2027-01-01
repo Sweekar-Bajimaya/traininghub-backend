@@ -1,6 +1,5 @@
 from rest_framework.permissions import BasePermission
 
-from apps.institutes.constants import MemberRole
 from apps.users.constants import Role
 
 
@@ -14,14 +13,6 @@ class IsInstituteMember(BasePermission):
             and user.is_authenticated
             and user.role == Role.INSTITUTE_STAFF
             and hasattr(user, "membership")  # one query per request, then cached on the user
-        )
-
-
-class IsInstituteOwner(IsInstituteMember):
-    def has_permission(self, request, view):
-        return (
-            super().has_permission(request, view)
-            and request.user.membership.role == MemberRole.OWNER
         )
 
 
